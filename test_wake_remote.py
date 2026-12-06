@@ -222,3 +222,25 @@ class TestRemoteCli(RemoteBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRemoteUndetectedPane(RemoteBase):
+    def setUp(self):
+        super().setUp()
+        import plugins
+        plugins.load("plugin_herdr")
+        os.environ.update(HERDR_ENV="1", ROOKERY_FIXTURE_ALIVE="w1:p2")
+
+    def test_undetected_pane_with_box_gets_pane_run(self):
+        os.environ["HERDR_SCREEN"] = "❯ \n───"
+        Mailroom.rows = [row(1)]
+        self.assertEqual(self.check()["outcome"], "pushed")
+        runs = [p for p in self.pushes() if p[:2] == ["pane", "run"]]
+        self.assertEqual([p[2] for p in runs], ["w1:p2"])
+
+    def test_undetected_pane_without_box_waits_and_retries(self):
+        os.environ["HERDR_SCREEN"] = "gyasis@razer:~$ "
+        Mailroom.rows = [row(1)]
+        self.assertEqual(self.check()["outcome"], "no-agent-box")
+        os.environ["HERDR_SCREEN"] = "❯ \n───"
+        self.assertEqual(self.check()["outcome"], "pushed")

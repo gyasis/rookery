@@ -159,15 +159,20 @@ def check_once(url, token, node, config, run=subprocess.run, opener=None, env=No
         import rookery_identity
         entry = value = None
         wake_cfg = (config or {}).get("wake") or {}
-        for kind, val in rookery_identity.bindings_from(env, None, config or {}):
-            if wake_cfg.get(kind):
-                entry, value = wake_cfg[kind], val
+        kind = None
+        for k, val in rookery_identity.bindings_from(env, None, config or {}):
+            if wake_cfg.get(k):
+                entry, value, kind = wake_cfg[k], val, k
                 break
         if entry is None:
             _save_announced(node, announced)
             out["outcome"] = "no-wake-binding"
             return out
         import postmaster
+        entry = postmaster.pick_entry(wake_cfg, kind, value, {"now": now()})
+        if entry is None:                  # no agent input box on screen yet: try again next round
+            out["outcome"] = "no-agent-box"
+            return out
         err = postmaster.type_notice(entry, value, _notice(node, new), run)
         if err:
             delay = min(state["delay"] * 2, BACKOFF_MAX) if state["delay"] else BACKOFF_START

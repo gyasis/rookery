@@ -92,7 +92,8 @@ class WakeBase(unittest.TestCase):
             return []
         with open(self.record) as fh:
             rows = [json.loads(x) for x in fh if x.strip()]
-        return [r for r in rows if r[:2] not in (["agent", "list"], ["agent", "get"], ["pane", "read"])]
+        return [r for r in rows
+                if r[:2] not in (["agent", "list"], ["agent", "get"], ["pane", "read"], ["pane", "get"])]
         # status and input-box probes are not pushes
 
     def probes(self):

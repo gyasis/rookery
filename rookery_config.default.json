@@ -22,6 +22,15 @@
     "{text}"
    ]
   ],
+  "herdr-pane-undetected": [
+   [
+    "herdr",
+    "pane",
+    "run",
+    "{value}",
+    "{text}"
+   ]
+  ],
   "tmux-pane": [
    [
     "tmux",

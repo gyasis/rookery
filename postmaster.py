@@ -78,7 +78,8 @@ NO_PUSH_KINDS = ("status",)       # "answer" pushes only for an open ask (_needs
 def _herdr_state(conn, config, ident, probe_state, now_ts):
     """Feature 006 FR-001: the turn state of a hookless identity, read from herdr.
     (idle | busy | pane-gone | no-idle-state, reason or None). herdr idle/done is idle, working is busy.
-    No answer for the pane while herdr lists other agents is pane-gone (FR-006).
+    A pane that exists but that herdr does not list as an agent is idle: wake_one types into it only
+    when it shows an agent input box. A pane herdr reports as not found is pane-gone (FR-006).
     Off when config herdr_probe is false (FR-003)."""
     if not (config or {}).get("herdr_probe", True):
         return "no-idle-state", "herdr:off"
@@ -95,8 +96,9 @@ def _herdr_state(conn, config, ident, probe_state, now_ts):
         return "idle", None
     if got == "working":
         return "busy", None
-    listing = cache.get("agents") or []
-    if got is None and listing and not any(a.get("pane_id") == row["value"] for a in listing):
+    if got == "undetected":
+        return "idle", None
+    if got == "gone":
         return "pane-gone", None
     return "no-idle-state", f"herdr:{got or 'none'}"
 
@@ -166,6 +168,17 @@ def type_notice(entry, value, text, run=subprocess.run):
     return err
 
 
+def pick_entry(wake_cfg, kind, value, cache):
+    """The wake entry for binding kind=value. herdr does not list every agent pane, and
+    `agent prompt` fails for a pane it does not list. For such a pane the "<kind>-undetected"
+    entry is used, but only when the pane shows an agent input box; else None, because the
+    pane may hold a plain shell. Without a "<kind>-undetected" entry: wake_cfg[kind]."""
+    alt = wake_cfg.get(kind + "-undetected")
+    if alt and plugins.probe_status(kind, value, cache) == "undetected":
+        return alt if plugins.probe_input(kind, value) is not None else None
+    return wake_cfg[kind]
+
+
 def _backoff_path(root, agent_id):
     if not turn_block.is_safe_name(agent_id):
         return None
@@ -214,7 +227,7 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
              now=time.time, nopush=None, probe_state=None):
     """One identity's wake step (the body of the wake_identities loop). Returns one outcome:
     pushed, nothing (no new mail to push), busy (turn busy: quiet wait), backoff-wait (a recent
-    wake failed), wake-failed, no-idle-state, no-wake-binding, unsafe-name.
+    wake failed), wake-failed, no-idle-state, no-wake-binding, no-agent-box, unsafe-name.
     `backoff` is a dict kept by the caller; None keeps the record in
     <root>/postmaster/backoff/<agent_id>.json instead, so a new process still waits."""
     skip_logged = {} if skip_logged is None else skip_logged
@@ -291,6 +304,12 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
     bo = backoff.get(aid) if backoff is not None else _backoff_load(root, aid)
     if bo and now() < bo["until"] and bo["newest"] == newest:
         return "backoff-wait"              # a recent wake failed: wait before typing again
+    cache = probe_state.setdefault("cache", {})
+    cache["now"] = now()
+    entry = pick_entry(wake_cfg, kind, value, cache)
+    if entry is None:
+        skip("no-agent-box", "herdr:undetected")
+        return "no-agent-box"
     if (config or {}).get("draft_wait", True):
         draft = plugins.probe_input(kind, value)
         if draft:                          # feature 006: the human is typing; the next round tries again

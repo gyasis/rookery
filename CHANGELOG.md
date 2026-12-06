@@ -21,6 +21,7 @@ Rookery drops the node mesh from before 0.7. Every sender needs a session.
 
 ### Fixed
 
+- The wake reaches agent panes that herdr does not list as agents. Before, `herdr agent prompt` failed for such a pane, or the wake logged `pane-gone` for a live pane, and the agent never got the notice. Now the wake types into such a pane with the new wake entry `herdr-pane-undetected` (`herdr pane run`). It types only when the screen shows the input line of Claude, Codex or Kimi. Else it logs the new outcome `no-agent-box` and tries again in the next round. `pane-gone` now means that herdr answers `pane_not_found`. The follower wake of `rookery check` uses the same rule. A user config with no `herdr-pane-undetected` entry gets the default entry when Rookery reads it.
 - A Claude agent with `model` now starts through `claude-ollama`, which sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the real context window of the model. Before, Claude Code assumed 200k tokens for a model it does not know and compacted too early.
 
 ### Added

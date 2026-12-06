@@ -269,6 +269,20 @@ class ReadOnly(IdentityBase):
         RI.load_config()
         self.assertTrue(os.path.exists(os.path.join(self.tmp.name, ".rookery", "config.json")))
 
+    def test_old_user_config_gains_missing_wake_entries_in_memory(self):
+        path = os.path.join(self.tmp.name, ".rookery", "config.json")
+        os.makedirs(os.path.dirname(path))
+        mine = [["herdr", "agent", "prompt", "{value}", "{text}", "--mine"]]
+        with open(path, "w") as fh:
+            json.dump({"wake": {"herdr-pane": mine}}, fh)
+        with open(path) as fh:
+            before = fh.read()
+        cfg = RI.load_config()
+        self.assertEqual(cfg["wake"]["herdr-pane"], mine)                 # the user entry wins
+        self.assertEqual(cfg["wake"]["herdr-pane-undetected"][0][:3], ["herdr", "pane", "run"])
+        with open(path) as fh:
+            self.assertEqual(fh.read(), before)                           # the file is unchanged
+
     def test_create_false_creates_nothing_and_moves_nothing(self):
         s = RI.new_session(self.conn, name="alpha")
         tree = self.home_tree()
