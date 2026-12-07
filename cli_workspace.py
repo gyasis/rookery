@@ -151,7 +151,8 @@ def _harness_cmd(a, ws, root, host, hcfg):
 def _env_pairs(session, a, root, host):
     pairs = [("ROOKERY_SESSION", session["session_id"]), ("ROOKERY_NODE", a["agent_id"]),
              ("ROOKERY_ROOT", os.path.abspath(root)), ("ROOKERY_PROJECT_ROOT", os.path.abspath(host)),
-             ("ROOKERY_PORTS", json.dumps(a.get("_ports") or {}))]
+             ("ROOKERY_PORTS", json.dumps(a.get("_ports") or {})),
+             ("ROOKERY_HARNESS", a["harness"])]
     if os.environ.get("ROOKERY_DB"):
         pairs.append(("ROOKERY_DB", os.path.abspath(os.environ["ROOKERY_DB"])))
     return pairs
@@ -307,9 +308,11 @@ def _store_claims(conn, session_id, agent_id, patterns):
 
 
 def _build_rows(conn, team, host, root, config):
-    """One transaction: session, identities, up_agents.
+    """One transaction: session, identities, up_agents, address-book rows.
     Return (session, [(agent, 'made'|'reused', changed fields)], notes)."""
+    import address_book
     import rookery_identity as ri
+    import turn_block
     default = config.get("default_binding") or ""
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -387,6 +390,13 @@ def _build_rows(conn, team, host, root, config):
                 row["_wt"] = rookery_worktree.register(
                     conn, root, session["name"], session["session_id"], a["name"], ident["agent_id"],
                     repo, a["task_id"], ri._now_iso())
+            # The address book must not wait for the session-start hook: a hookless agent
+            # (kimi, codex) never fires one. up knows host, harness and cwd on its own.
+            address_book.register(
+                conn, session["session_id"], ident["agent_id"], address_book.host_name(),
+                harness=a["harness"],
+                cwd=(row["_wt"]["path"] if row.get("_wt")
+                     else turn_block.workspace_path(root, session["name"], a["name"])))
             rows.append((row, state, changed))
         names = [a["name"] for a in team["agents"]]
         conn.execute("DELETE FROM agent_scope WHERE session_id=? AND agent_id NOT IN (%s)"
@@ -560,7 +570,7 @@ def _up(args):
                 finally:
                     conn.close()
                 for a, state, changed in rows:
-                    ws = turn_block.workspace(root, session["name"], a["name"])
+                    ws = turn_block.workspace_path(root, session["name"], a["name"])
                     file_err = None
                     try:
                         ws = rookery_views.workspace_files(root, session, a, team, host, notes=notes)

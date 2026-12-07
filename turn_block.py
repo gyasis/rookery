@@ -55,10 +55,15 @@ def project_root(project: str) -> str:
     return os.path.join(os.path.expanduser("~/.rookery/projects"), _check_name("project", project))
 
 
+def workspace_path(root: str, session_name: str, agent_name: str) -> str:
+    """<root>/agents/<session>/<name>/ — the path only; nothing is created."""
+    return os.path.join(root, "agents", _check_name("session", session_name),
+                        _check_name("agent", agent_name))
+
+
 def workspace(root: str, session_name: str, agent_name: str) -> str:
     """<root>/agents/<session>/<name>/, created on demand."""
-    path = os.path.join(root, "agents", _check_name("session", session_name),
-                        _check_name("agent", agent_name))
+    path = workspace_path(root, session_name, agent_name)
     os.makedirs(path, exist_ok=True)
     return path
 
@@ -125,7 +130,7 @@ def _schema_current(conn: sqlite3.Connection) -> bool:
     """True when the sessions schema and the legacy session row already exist
     (checked with reads only, so it works while another connection writes)."""
     have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if not {"rookery_sessions", "identities", "bindings", "inbox", "loop_counts"} <= have:
+    if not {"rookery_sessions", "identities", "bindings", "inbox", "loop_counts", "addresses"} <= have:
         return False
     if not set(rookery._SCREEN_TABLES) <= have:     # 004: hooks write the gate records (D25)
         return False

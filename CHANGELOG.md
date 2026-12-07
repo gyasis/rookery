@@ -6,6 +6,7 @@ Rookery drops the node mesh from before 0.7. Every sender needs a session.
 
 ### Added
 
+- `rookery addresses` and table `addresses`: the address book. `rookery up` and the session-start hook write one row for each agent, with its host, harness, folder and contract file. `rookery up` sets `ROOKERY_HARNESS` for the agents it starts. The lookup joins the transports from `bindings`, the last-seen time from `nodes` and the task from `up_agents`. The prompt and Stop hooks now set `nodes.last_seen`. `ROOKERY_HOST`, `ROOKERY_HARNESS` and `ROOKERY_CONTRACT` set the host, the harness and the contract.
 - `mailroom_server.py --token-node SESSION:NAME`. A `POST /send` with the bearer token sends as identity NAME in the open session SESSION, through the normal gate (recipient check, loop limits, screening). A `sender` other than NAME gets 403 `wrong-sender`. A closed or missing session or identity still gets 403 `no-session`. The flag needs a token. A2A sends do not change.
 
 ### Removed

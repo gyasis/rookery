@@ -217,6 +217,14 @@ The wake finds the project root in the `rookery-root` binding of the session, el
 
 **Cost.** No wake path calls a model. The number of wakes grows with the mail, not with the number of agents. An idle hour costs 12 sweep rounds and 0 model calls.
 
+**Address book.** `rookery addresses` lists each agent of the open sessions: its host, harness, folder, transports and last-seen time. Add `--session NAME` for one session, or `--json` for a list.
+
+`rookery up` writes each agent's row in table `addresses`, and the session-start hook updates it. An agent with no hooks, such as Kimi, still gets its row from `up`. The row holds the host, the harness, the folder and the contract file. `up` gives the folder that it starts the agent in: the writer's worktree, else the agent's workspace. `up` also sets `ROOKERY_HARNESS` for the agents it starts.
+
+The host is `$ROOKERY_HOST`, else the short host name. The harness is `$ROOKERY_HARNESS`, else `claude` in a Claude Code hook. The contract is `$ROOKERY_CONTRACT`.
+
+The other facts keep their own tables. The transports are the identity's rows in `bindings`. The last-seen time is `nodes.last_seen`, which the session-start, prompt and Stop hooks set. A new database version adds the table and gives a row to each identity of an open session that holds a binding. An identity with no binding, such as a remote node's, gets no row.
+
 **Operation.**
 
 - After a deploy, restart `rookery-mailroom.service`. Until it restarts, it runs the old code.
@@ -375,6 +383,7 @@ is the dispatcher; see QUICKSTART for the wiring.
 | `postmaster.py` | the wake rules (`wake_one`) and the session sweep (`rookery sweep`) |
 | `rookery_wake.py` | `rookery wake`: one wake for one agent under a lock; the detached spawn and the event hook `after_pending` |
 | `rookery_remote.py` | `rookery check`: the remote check of the mailroom and its bounded follower |
+| `address_book.py` | `rookery addresses`: the address book (table `addresses`) and its lookup |
 | `security.py` | **swappable** SecurityPolicy: auth · authz · credential mint/resolve · inbound message inspection |
 | `mail_gate.py` | the one door for every send: session check, recipient, screening, loop breaker |
 | `policy_example.py` | reference hardened policy (template) — blocks injection patterns, denies a sensitive node |

@@ -256,6 +256,9 @@ def init_db(conn: sqlite3.Connection) -> None:
         if col.split()[0] not in have:
             _add_column(conn, f"ALTER TABLE inbox ADD COLUMN {col}")
     conn.executescript(_SESSION_TABLES_SQL)
+    import address_book
+    conn.executescript(address_book.TABLE_SQL)
+    address_book.seed(conn)
     if "session_id" not in have:
         _add_column(conn, "ALTER TABLE inbox ADD COLUMN session_id TEXT DEFAULT 'legacy'")
     conn.execute(

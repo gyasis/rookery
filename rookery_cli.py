@@ -125,6 +125,8 @@ def build_parser():
 
     # --- wake ---
     rookery_wake.add_parser(sub)
+    import address_book
+    address_book.add_parser(sub)
     postmaster.add_sweep_parser(sub)
     rookery_remote.add_parser(sub)
 

@@ -96,6 +96,7 @@ def stop(args):
                    "adapter": "stop"}
             turn_block.dispatch_text(conn, text, ctx)
             _write_idle(turn_block, root, session, identity)
+            _seen(conn, root, identity["agent_id"])
             _wake_self(conn, root, session, identity)
         finally:
             conn.close()
@@ -218,6 +219,26 @@ def _wake_self(conn, root, session, identity):
                                + rookery_wake.root_args(conn, session["session_id"], root), log_root=root)
     except Exception:
         pass
+
+
+def _seen(conn, root, agent_id):
+    """Set the agent's last-seen time (nodes.last_seen, read by the address book).
+    It never waits for the write lock: on a busy database it skips the update and writes nothing,
+    because the next turn sets the time again. Any other failure is logged, and never stops the hook."""
+    try:
+        import rookery
+        conn.execute("PRAGMA busy_timeout=0;")
+        try:
+            rookery.heartbeat(conn, agent_id)
+        finally:
+            conn.execute("PRAGMA busy_timeout=2000;")
+    except sqlite3.OperationalError as exc:
+        msg = str(exc).lower()
+        if "locked" not in msg and "busy" not in msg:
+            _safe_log(root, agent_id=agent_id, outcome="seen-error", reason=str(exc))
+    except Exception as exc:
+        _safe_log(root, agent_id=agent_id, outcome="seen-error",
+                  reason=f"{type(exc).__name__}: {exc}")
 
 
 def _safe_log(root, **fields):
@@ -388,6 +409,12 @@ def session_start(args):
             agent_id, name = identity["agent_id"], identity["name"]
             ids = {"agent_id": agent_id, "name": name}
             rookery.register_node(conn, agent_id, kind="pane", lifecycle="persistent")
+            import address_book
+            address_book.register(conn, session_id, agent_id, address_book.host_name(),
+                                  harness=address_book.harness_from_env(os.environ),
+                                  cwd=os.getcwd(),
+                                  contract=os.environ.get("ROOKERY_CONTRACT") or None)
+            conn.commit()
             lines = [f"[rookery] You are {name} ({agent_id}) in Rookery session "
                      f"{session['name']}."]
             ws = turn_block.workspace(root, session["name"], name)
@@ -506,6 +533,7 @@ def prompt(args):
             if isinstance(tr, str) and tr:
                 busy_doc["transcript"] = tr
             turn_block.write_json_atomic(os.path.join(ws, "state", "turn.json"), busy_doc)
+            _seen(conn, root, agent_id)
             reset = 0
             if not _is_push_prompt(hook_input.get("prompt")):
                 try:
