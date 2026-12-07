@@ -217,6 +217,12 @@ The wake finds the project root in the `rookery-root` binding of the session, el
 
 **Cost.** No wake path calls a model. The number of wakes grows with the mail, not with the number of agents. An idle hour costs 12 sweep rounds and 0 model calls.
 
+**The ladder.** An agent can hold more than one transport: a herdr pane, a tmux pane, or both. The wake tries them in tier order. Tier 1 is the herdr pane. Tier 2 is each other pane kind, in binding order. When a tier fails, or its pane shows no agent input box, the next tier tries.
+
+A draft in an input box stops the ladder, because a person types there. When every tier fails, the wake logs `wake-failed` with each error and backs off. The remote check uses the same ladder. A command can type the notice and still fail. Then the next tier types it a second time.
+
+Each tier that the wake tries writes one line to `postmaster/deliveries.jsonl` under the root: the mail ID, the tier, the transport, the result and the error. A wait, such as a draft or a pane with no input box, writes no line. Tiers 3 and 4 (a new headless session, and a notice to you) are not built yet.
+
 **Address book.** `rookery addresses` lists each agent of the open sessions: its host, harness, folder, transports and last-seen time. Add `--session NAME` for one session, or `--json` for a list.
 
 `rookery up` writes each agent's row in table `addresses`, and the session-start hook updates it. An agent with no hooks, such as Kimi, still gets its row from `up`. The row holds the host, the harness, the folder and the contract file. `up` gives the folder that it starts the agent in: the writer's worktree, else the agent's workspace. `up` also sets `ROOKERY_HARNESS` for the agents it starts.

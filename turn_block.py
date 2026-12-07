@@ -23,6 +23,7 @@ SAFE_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _LOG_FILES = {
     "turn-block": os.path.join("logs", "turn-block.jsonl"),
     "postmaster": os.path.join("postmaster", "postmaster.jsonl"),
+    "delivery": os.path.join("postmaster", "deliveries.jsonl"),
     "gate": os.path.join("logs", "gate.jsonl"),
     "screener": os.path.join("logs", "screener.jsonl"),
 }

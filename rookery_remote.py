@@ -157,24 +157,22 @@ def check_once(url, token, node, config, run=subprocess.run, opener=None, env=No
             return out
         env = os.environ if env is None else env
         import rookery_identity
-        entry = value = None
+        import postmaster
         wake_cfg = (config or {}).get("wake") or {}
-        kind = None
-        for k, val in rookery_identity.bindings_from(env, None, config or {}):
-            if wake_cfg.get(k):
-                entry, value, kind = wake_cfg[k], val, k
-                break
-        if entry is None:
+        rungs = postmaster.ladder(wake_cfg, rookery_identity.bindings_from(env, None, config or {}))
+        if not rungs:
             _save_announced(node, announced)
             out["outcome"] = "no-wake-binding"
             return out
-        import postmaster
-        entry = postmaster.pick_entry(wake_cfg, kind, value, {"now": now()})
-        if entry is None:                  # no agent input box on screen yet: try again next round
+        outcome, attempts = postmaster.deliver(wake_cfg, rungs, _notice(node, new), {"now": now()}, run,
+                                                draft_wait=False)
+        out["attempts"] = attempts
+        if outcome == "no-agent-box":      # no agent input box on screen yet: try again next round
             out["outcome"] = "no-agent-box"
             return out
-        err = postmaster.type_notice(entry, value, _notice(node, new), run)
-        if err:
+        postmaster.log_attempts(None, attempts, node=node, mail_ids=sorted(int(r["id"]) for r in new))
+        if outcome != "pushed":
+            err = "; ".join(a["reason"] for a in attempts if a["result"] == "failed")
             delay = min(state["delay"] * 2, BACKOFF_MAX) if state["delay"] else BACKOFF_START
             _save_announced(node, announced, retry_after=now() + delay, delay=delay)
             out.update(outcome="wake-failed", reason=err, retry_in=delay)
