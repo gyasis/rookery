@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 
+import last_resort
 import plugins
 import rookery_identity
 import rookery_wake
@@ -276,7 +277,8 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
              now=time.time, nopush=None, probe_state=None):
     """One identity's wake step (the body of the wake_identities loop). Returns one outcome:
     pushed, nothing (no new mail to push), busy (turn busy: quiet wait), backoff-wait (a recent
-    wake failed), wake-failed, no-idle-state, no-wake-binding, no-agent-box, unsafe-name.
+    wake failed), wake-failed, no-idle-state, no-wake-binding, no-agent-box, unsafe-name,
+    and from tiers 3 and 4 (last_resort): headless-started, human-notified, human-notice-failed.
     `backoff` is a dict kept by the caller; None keeps the record in
     <root>/postmaster/backoff/<agent_id>.json instead, so a new process still waits."""
     skip_logged = {} if skip_logged is None else skip_logged
@@ -314,6 +316,25 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
             extra = {"reason": why} if why else {}
             turn_block.log_event(root, "postmaster", outcome=reason, mail_id=newest, **extra, **log_f)
 
+    def far(outcome):
+        # tiers 3 and 4: no pane took the notice. A failure inside last_resort must never
+        # break the wake: log it once per newest mail and keep the original outcome.
+        try:
+            got, tries = last_resort.run(conn, root, config, ident, rows, _notice(conn, ident, rows),
+                                         now(), run=run,
+                                         human_text=_notice(conn, ident, rows, with_env=True))
+        except Exception as exc:
+            skip("last-resort-error", f"{type(exc).__name__}: {exc}")
+            return outcome
+        if got is None:
+            return outcome
+        turn_block.log_event(root, "postmaster", outcome=got, after=outcome, mail_id=newest, **log_f)
+        log_attempts(root, tries, mail_id=newest, **log_f)
+        if got == "headless-started":
+            announced = done_ids | {r["id"] for r in rows}
+            _write_pushed(root, aid, pending_ids, [i for i in pending_ids if i in announced])
+        return got
+
     if not (turn_block.is_safe_name(ident["sname"]) and turn_block.is_safe_name(ident["name"])):
         skip("unsafe-name")
         return "unsafe-name"
@@ -327,13 +348,13 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
         state, why = _herdr_state(conn, config, ident, probe_state, now())
         if state in ("no-idle-state", "pane-gone"):
             skip(state, why)
-            return state
+            return far(state)
         if state != "idle":
             return "busy"
         source, tdoc = "herdr", {}
     except (OSError, ValueError, AttributeError):
         skip("no-idle-state")
-        return "no-idle-state"
+        return far("no-idle-state")
     if state != "busy":
         probe_state.get("streak", {}).pop(aid, None)       # no busy turn: drop its streak
     if state != "idle":
@@ -345,7 +366,7 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
         "AND owner_id=? ORDER BY created_at, rowid", (ident["session_id"], aid))])
     if not rungs:
         skip("no-wake-binding")
-        return "no-wake-binding"
+        return far("no-wake-binding")
     bo = backoff.get(aid) if backoff is not None else _backoff_load(root, aid)
     if bo and now() < bo["until"] and bo["newest"] == newest:
         return "backoff-wait"              # a recent wake failed: wait before typing again
@@ -356,7 +377,7 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
                                 draft_wait=(config or {}).get("draft_wait", True))
     if outcome in ("no-agent-box", "draft-in-box"):  # a wait, not a failure: the next round tries again
         skip(outcome, attempts[-1]["reason"])
-        return outcome
+        return far(outcome) if outcome == "no-agent-box" else outcome
     if outcome == "wake-failed":
         failed = [a for a in attempts if a["result"] == "failed"]
         err = "; ".join(a["reason"] for a in failed)
@@ -378,7 +399,7 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
             turn_block.log_event(root, "postmaster", outcome="wake-failed", reason=err,
                                  kind=kind, mail_id=newest, retry_in=delay, **log_f)
             log_attempts(root, attempts, mail_id=newest, **log_f)
-        return "wake-failed"
+        return far("wake-failed")
     kind = attempts[-1]["kind"]
     if backoff is not None:
         backoff.pop(aid, None)

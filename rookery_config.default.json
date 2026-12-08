@@ -208,5 +208,34 @@
   },
   "lease_s": 960,
   "max_age_s": 86400
+ },
+ "last_resort": {
+  "after_s": 300,
+  "max_age_s": 86400,
+  "headless": {
+   "enabled": false,
+   "min_free_mb": 4096,
+   "max_per_hour": 4,
+   "argv": {
+    "claude": [
+     "claude",
+     "-p",
+     "{text}",
+     "--allowedTools",
+     "Bash(rookery:*)",
+     "--setting-sources",
+      "project,local"
+    ]
+   }
+  },
+  "human": [
+   [
+    "notify-send",
+    "-a",
+    "rookery",
+    "Rookery: {name} cannot be reached",
+    "{text}"
+   ]
+  ]
  }
 }

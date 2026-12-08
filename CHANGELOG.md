@@ -6,6 +6,7 @@ Rookery drops the node mesh from before 0.7. Every sender needs a session.
 
 ### Added
 
+- Wake tiers 3 and 4 (`last_resort.py`): when no pane takes the notice and the mail has waited 5 minutes, the wake starts a fresh headless session in the agent's folder (tier 3, off by default), else runs `notify-send` for you (tier 4). Each runs once for each newest mail. Settings: table `last_resort` of the config.
 - Wake ladder: the wake tries each transport of an agent in tier order (herdr pane first, then other panes), and falls to the next tier when one fails or shows no input box. Each try writes one line to `postmaster/deliveries.jsonl`. The remote check uses the same ladder.
 
 - `rookery addresses` and table `addresses`: the address book. `rookery up` and the session-start hook write one row for each agent, with its host, harness, folder and contract file. `rookery up` sets `ROOKERY_HARNESS` for the agents it starts. The lookup joins the transports from `bindings`, the last-seen time from `nodes` and the task from `up_agents`. The prompt and Stop hooks now set `nodes.last_seen`. `ROOKERY_HOST`, `ROOKERY_HARNESS` and `ROOKERY_CONTRACT` set the host, the harness and the contract.

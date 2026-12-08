@@ -221,7 +221,18 @@ The wake finds the project root in the `rookery-root` binding of the session, el
 
 A draft in an input box stops the ladder, because a person types there. When every tier fails, the wake logs `wake-failed` with each error and backs off. The remote check uses the same ladder. A command can type the notice and still fail. Then the next tier types it a second time.
 
-Each tier that the wake tries writes one line to `postmaster/deliveries.jsonl` under the root: the mail ID, the tier, the transport, the result and the error. A wait, such as a draft or a pane with no input box, writes no line. Tiers 3 and 4 (a new headless session, and a notice to you) are not built yet.
+Each tier that the wake tries writes one line to `postmaster/deliveries.jsonl` under the root: the mail ID, the tier, the transport, the result and the error. A wait, such as a draft or a pane with no input box, writes no line.
+
+**Tiers 3 and 4.** Sometimes no pane takes the notice. The pane is gone, or the agent has no binding. Or every pane tier failed, or no pane shows an input box. Then the wake checks the age of the oldest new mail. When that mail is between 5 minutes and 24 hours old, the wake tries tier 3, then tier 4. It tries them once for each newest mail of the agent.
+
+- Tier 3 starts a fresh headless session of the agent's harness in the folder from the address book. The session gets `ROOKERY_SESSION` and `ROOKERY_NODE`, and reads the mail with `rookery inbox`. Tier 3 is off by default, because each start is a paid model call. It also needs free memory (`min_free_mb`), and the starts across all agents stay under `max_per_hour`. Its output goes to `postmaster/last_resort/AGENT-MAIL.log`.
+- Tier 4 runs `notify-send` with the agent's name and the notice, so you see it on the desktop. It runs when tier 3 is off or cannot start.
+
+The table `last_resort` in `~/.rookery/config.json` holds `after_s`, `max_age_s`, `headless` and `human`. The `headless` table holds `enabled`, `min_free_mb`, `max_per_hour` and an `argv` for each harness. Only `claude` has a headless command by default. An agent with another harness goes to tier 4. A tier-3 start counts the mail as announced. A tier-4 notice does not, so the pane tiers keep trying.
+
+When the herdr server is down, a hookless agent has no turn state, so its mail also goes to tiers 3 and 4. The memory check reads `/proc/meminfo`, so tier 3 starts only on Linux. The hourly cap is not locked across processes, so two wakes at the same moment can pass it together.
+
+The default headless command may run only `rookery` commands, because a mail can carry hostile instructions and no person watches the session. It loads only the project's settings, so your user hooks do not block it, and the Rookery turn hooks do not run in it. An old `~/.rookery/config.json` keeps its own `last_resort` table. Remove that table to get the new default.
 
 **Address book.** `rookery addresses` lists each agent of the open sessions: its host, harness, folder, transports and last-seen time. Add `--session NAME` for one session, or `--json` for a list.
 
