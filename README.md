@@ -223,14 +223,16 @@ A draft in an input box stops the ladder, because a person types there. When eve
 
 Each tier that the wake tries writes one line to `postmaster/deliveries.jsonl` under the root: the mail ID, the tier, the transport, the result and the error. A wait, such as a draft or a pane with no input box, writes no line.
 
-**Tiers 3 and 4.** Sometimes no pane takes the notice. The pane is gone, or the agent has no binding. Or every pane tier failed, or no pane shows an input box. Then the wake checks the age of the oldest new mail. When that mail is between 5 minutes and 24 hours old, the wake tries tier 3, then tier 4. It tries them once for each newest mail of the agent.
+**Tiers 3 and 4.** Sometimes no pane takes the notice. The pane is gone, or the agent has no binding. Or every pane tier failed, or no pane shows an input box. Then the wake checks the age of the oldest new mail. When that mail is between 5 minutes and 24 hours old, the wake tries tier 3, then tier 4.
+
+An agent on this machine with no pane binding at all, such as one in a plain terminal, has no route a wait could save. For that agent the wait is 0, so tier 3 or 4 runs on the first wake step. A remote agent, or one with no address-book row, keeps the 5-minute wait, because a remote node reads its mail on its own. An agent with no turn hook and only a tmux pane gets tier 3 or 4, not tier 2. Rookery cannot see that agent's state through tmux, so the wake does not type into its pane. The wake tries tiers 3 and 4 once for each newest mail of the agent.
 
 - Tier 3 starts a fresh headless session of the agent's harness in the folder from the address book. The session gets `ROOKERY_SESSION` and `ROOKERY_NODE`, and reads the mail with `rookery inbox`. Tier 3 is off by default, because each start is a paid model call. It also needs free memory (`min_free_mb`), and the starts across all agents stay under `max_per_hour`. Its output goes to `postmaster/last_resort/AGENT-MAIL.log`.
 - Tier 4 runs `notify-send` with the agent's name and the notice, so you see it on the desktop. It runs when tier 3 is off or cannot start.
 
-The table `last_resort` in `~/.rookery/config.json` holds `after_s`, `max_age_s`, `headless` and `human`. The `headless` table holds `enabled`, `min_free_mb`, `max_per_hour` and an `argv` for each harness. Only `claude` has a headless command by default. An agent with another harness goes to tier 4. A tier-3 start counts the mail as announced. A tier-4 notice does not, so the pane tiers keep trying.
+The table `last_resort` in `~/.rookery/config.json` holds `after_s`, `after_s_unbound`, `max_age_s`, `headless` and `human`. The `headless` table holds `enabled`, `min_free_mb`, `max_per_hour` and an `argv` for each harness. Only `claude` has a headless command by default. An agent with another harness goes to tier 4. A tier-3 start counts the mail as announced. A tier-4 notice does not, so the pane tiers keep trying.
 
-When the herdr server is down, a hookless agent has no turn state, so its mail also goes to tiers 3 and 4. The memory check reads `/proc/meminfo`, so tier 3 starts only on Linux. The hourly cap is not locked across processes, so two wakes at the same moment can pass it together.
+When the herdr server is down, a hookless agent has no turn state, so its mail also goes to tiers 3 and 4. Give the watcher the same `ROOKERY_HOST` the hooks use: a row written under one name and a watcher that knows another keeps the 5-minute wait. The memory check reads `/proc/meminfo`, so tier 3 starts only on Linux. The hourly cap is not locked across processes, so two wakes at the same moment can pass it together.
 
 The default headless command may run only `rookery` commands, because a mail can carry hostile instructions and no person watches the session. It loads only the project's settings, so your user hooks do not block it, and the Rookery turn hooks do not run in it. An old `~/.rookery/config.json` keeps its own `last_resort` table. Remove that table to get the new default.
 
@@ -241,6 +243,8 @@ The default headless command may run only `rookery` commands, because a mail can
 The host is `$ROOKERY_HOST`, else the short host name. The harness is `$ROOKERY_HARNESS`, else `claude` in a Claude Code hook. The contract is `$ROOKERY_CONTRACT`.
 
 The other facts keep their own tables. The transports are the identity's rows in `bindings`. The last-seen time is `nodes.last_seen`, which the session-start, prompt and Stop hooks set. A new database version adds the table and gives a row to each identity of an open session that holds a binding. An identity with no binding, such as a remote node's, gets no row.
+
+**Acceptance test.** `ROOKERY_ACCEPT=1 python3 -m unittest test_acceptance_wake` runs a real watcher against a real herdr pane, a private tmux server and stand-in agents. It checks that each tier wakes its agent within 60 seconds, and that a failed tier falls to the next. It needs a herdr session and tmux, and it starts no model. Without `ROOKERY_ACCEPT=1` it skips.
 
 **One watcher per node.** `rookery watch` reads the newest mail ID every 2 seconds. When new mail arrives, it runs the wake step at once. It also runs the step every 60 seconds as a safety net. Start a manual `rookery watch` with `ROOKERY_ROOT` unset: a session with no root binding uses `$ROOKERY_ROOT` as its root.
 

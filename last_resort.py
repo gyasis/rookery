@@ -5,7 +5,9 @@ The session gets ROOKERY_SESSION and ROOKERY_NODE, and reads its mail with `rook
 Tier 4 sends a notice to the human. Tier 4 runs when tier 3 is off or cannot start.
 
 Both run only when the oldest new mail has waited `after_s` seconds and is younger than
-`max_age_s`, and at most once for each (agent, newest mail). Tier 3 is off by default: each
+`max_age_s`, and at most once for each (agent, newest mail). An agent with no pane binding at
+all, on this machine, has no route a wait could save. For it the wait is `after_s_unbound`
+(default 0). A remote agent polls on its own, so it waits `after_s`. Tier 3 is off by default: each
 start is a paid model call. It also needs `min_free_mb` of free memory and stays under a cap
 of `max_per_hour` starts across all agents. Standard library only.
 """
@@ -20,6 +22,7 @@ import turn_block
 
 DEFAULTS = {
     "after_s": 300,
+    "after_s_unbound": 0,
     "max_age_s": 86400,
     "headless": {
         "enabled": False,
@@ -141,13 +144,15 @@ def _human(cfg, ident, text, run):
     return "failed", "; ".join(errors)
 
 
-def run(conn, root, config, ident, rows, text, now_ts, run=subprocess.run, human_text=None):
+def run(conn, root, config, ident, rows, text, now_ts, run=subprocess.run, human_text=None,
+        unbound=False):
     """Try tier 3, then tier 4, for an agent that no pane reached. `rows` are its new mail rows,
     oldest first. Returns (outcome, tries). The outcome is headless-started, human-notified,
     or None when nothing ran (too early, too old, already done for this mail, both tiers off).
     Each try in the list has the shape that postmaster.deliver gives.
     `text` goes to the headless session, which has ROOKERY_SESSION and ROOKERY_NODE set.
     `human_text`, when given, goes to the human notice instead.
+    `unbound` is True when the agent has no pane binding: the wait is then `after_s_unbound`.
     """
     cfg = settings(config)
     aid, newest = ident["agent_id"], rows[-1]["id"]
@@ -163,10 +168,13 @@ def run(conn, root, config, ident, rows, text, now_ts, run=subprocess.run, human
     if oldest is None:
         return None, []
     age = now_ts - oldest
-    if age < cfg["after_s"] or age > cfg["max_age_s"]:
-        return None, []
     found = address_book.lookup(conn, agent_id=aid)
     addr = found[0] if found else None
+    # only an agent that runs on this machine counts as unbound: a remote node polls on its own
+    local = bool(addr) and addr.get("host") in address_book.host_names()
+    wait = cfg["after_s_unbound"] if unbound and local else cfg["after_s"]
+    if age < wait or age > cfg["max_age_s"]:
+        return None, []
     attempts = []
     result, reason = _headless(cfg, root, ident, addr, text, newest, now_ts)
     attempts.append({"tier": 3, "kind": "headless", "value": (addr or {}).get("cwd"),

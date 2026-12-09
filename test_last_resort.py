@@ -40,7 +40,8 @@ class LastResortBase(WakeBase):
         self.conn.commit()
         self.cwd = os.path.join(self.tmp.name, "work")
         os.makedirs(self.cwd)
-        AB.register(self.conn, self.sid, self.lc["agent_id"], "razer", harness="claude", cwd=self.cwd)
+        AB.register(self.conn, self.sid, self.lc["agent_id"], AB.host_name(), harness="claude",
+                    cwd=self.cwd)
         self.conn.commit()
         self.config = dict(self.config)
 
@@ -65,7 +66,49 @@ class LastResortBase(WakeBase):
 
 
 class TestTier4(LastResortBase):
-    def test_fresh_mail_waits(self):
+    def test_unbound_agent_needs_no_wait(self):
+        self.mail()                                  # no pane binding: after_s_unbound (0) applies
+        run = Stub()
+        self.assertEqual(self.wake(run, time.time() + 10), "human-notified")
+        self.assertEqual(run.calls[0][0], "notify-send")
+
+    def test_bound_agent_waits_after_s(self):
+        import rookery_identity as RI
+        RI.bind(self.conn, self.sid, self.lc["agent_id"], "tmux-pane", "%3")
+        self.conn.commit()
+        self.mail()
+        run = Stub(rc=1)                             # the tmux rung fails; the mail is 10 s old
+        self.assertEqual(self.wake(run, time.time() + 10), "wake-failed")
+        self.assertEqual({c[0] for c in run.calls}, {"tmux"})
+
+    def test_remote_agent_keeps_the_grace(self):
+        AB.register(self.conn, self.sid, self.lc["agent_id"], "duly")   # another node polls it
+        self.conn.commit()
+        self.mail()
+        run = Stub()
+        self.assertEqual(self.wake(run, time.time() + 10), "no-wake-binding")
+        self.assertEqual(run.calls, [])
+
+    def test_agent_with_no_address_keeps_the_grace(self):
+        self.conn.execute("DELETE FROM addresses WHERE agent_id=?", (self.lc["agent_id"],))
+        self.conn.commit()
+        self.mail()
+        run = Stub()
+        self.assertEqual(self.wake(run, time.time() + 10), "no-wake-binding")
+        self.assertEqual(run.calls, [])
+
+    def test_host_override_mismatch_still_counts_as_local(self):
+        # the row was written with the short hostname; the reader knows the machine as ROOKERY_HOST.
+        # Either name alone must count as local, or the instant path silently keeps after_s.
+        import address_book
+        with mock.patch.dict(os.environ, {"ROOKERY_HOST": "razer"}):
+            self.assertIn(address_book.host_name(), address_book.host_names())
+            self.mail()
+            run = Stub()
+            self.assertEqual(self.wake(run, time.time() + 10), "human-notified")
+
+    def test_unbound_wait_is_configurable(self):
+        self.config["last_resort"] = {"after_s_unbound": 120}
         self.mail()
         run = Stub()
         self.assertEqual(self.wake(run, time.time() + 10), "no-wake-binding")

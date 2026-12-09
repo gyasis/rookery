@@ -32,6 +32,17 @@ def host_name() -> str:
     return (os.environ.get("ROOKERY_HOST") or "").strip() or socket.gethostname().split(".")[0]
 
 
+def host_names() -> set:
+    """Every name this machine's rows may have been written with: the short hostname, plus
+    $ROOKERY_HOST when set. A row written before the override was set (or without it) still
+    counts as local, as long as writer and reader share at least one name."""
+    names = {socket.gethostname().split(".")[0]}
+    env = (os.environ.get("ROOKERY_HOST") or "").strip()
+    if env:
+        names.add(env)
+    return names
+
+
 def harness_from_env(env) -> str | None:
     """The harness that runs this hook: $ROOKERY_HARNESS, else 'claude' when Claude Code gives
     the hook CLAUDE_PROJECT_DIR. None when unknown."""

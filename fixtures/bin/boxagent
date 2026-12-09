@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""boxagent — an idle agent in a pane, for tests. It shows an empty input box (❯) and logs each typed line to argv[1]."""
+import json
+import sys
+import time
+
+
+def main(out):
+    while True:
+        try:
+            line = input("❯ ")
+        except EOFError:
+            return 0
+        with open(out, "a") as fh:
+            fh.write(json.dumps({"at": time.time(), "line": line}) + "\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1]))

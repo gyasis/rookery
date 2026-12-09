@@ -211,6 +211,7 @@
  },
  "last_resort": {
   "after_s": 300,
+  "after_s_unbound": 0,
   "max_age_s": 86400,
   "headless": {
    "enabled": false,

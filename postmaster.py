@@ -316,13 +316,19 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
             extra = {"reason": why} if why else {}
             turn_block.log_event(root, "postmaster", outcome=reason, mail_id=newest, **extra, **log_f)
 
+    def rungs_of():
+        return ladder(wake_cfg, [(b["kind"], b["value"]) for b in conn.execute(
+            "SELECT kind, value FROM bindings WHERE session_id=? AND owner_type='identity' "
+            "AND owner_id=? ORDER BY created_at, rowid", (ident["session_id"], aid))])
+
     def far(outcome):
         # tiers 3 and 4: no pane took the notice. A failure inside last_resort must never
         # break the wake: log it once per newest mail and keep the original outcome.
         try:
             got, tries = last_resort.run(conn, root, config, ident, rows, _notice(conn, ident, rows),
                                          now(), run=run,
-                                         human_text=_notice(conn, ident, rows, with_env=True))
+                                         human_text=_notice(conn, ident, rows, with_env=True),
+                                         unbound=not rungs_of())
         except Exception as exc:
             skip("last-resort-error", f"{type(exc).__name__}: {exc}")
             return outcome
@@ -361,9 +367,7 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
         if state != "busy" or not _busy_is_over(conn, config, ident, tdoc, tpath, now(), probe_state):
             return "busy"                  # busy: wait quietly for the turn to end
         _log_busy_end(root, skip_logged, aid, tdoc, log_f)
-    rungs = ladder(wake_cfg, [(b["kind"], b["value"]) for b in conn.execute(
-        "SELECT kind, value FROM bindings WHERE session_id=? AND owner_type='identity' "
-        "AND owner_id=? ORDER BY created_at, rowid", (ident["session_id"], aid))])
+    rungs = rungs_of()
     if not rungs:
         skip("no-wake-binding")
         return far("no-wake-binding")
