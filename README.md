@@ -255,7 +255,7 @@ cp systemd/rookery-watch.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now rookery-watch
 ```
 
-**A remote node.** A node that reads its mail from another machine's mailroom runs `rookery check` from a timer every 5 minutes. A timer has no pane, so run `rookery check --save-pane` once in the agent's pane: the check then types into that pane. Run it again when the agent moves to a new pane. tmux reuses pane IDs, so a saved ID can later point at another pane. Put `ROOKERY_URL`, `ROOKERY_NODE` and `ROOKERY_TOKEN` in `~/.rookery/remote/check.env` (mode 600), then install the timer:
+**A remote node.** A node that reads its mail from another machine's mailroom runs `rookery check` from a timer every 5 minutes. A timer has no pane, so run `rookery check --save-pane` once in the agent's pane: the check then types into that pane. The unit sets `ROOKERY_HERDR=force`, because a timer has no pane env for the herdr probes. Run it again when the agent moves to a new pane. tmux reuses pane IDs, so a saved ID can later point at another pane. Put `ROOKERY_URL`, `ROOKERY_NODE` and `ROOKERY_TOKEN` in `~/.rookery/remote/check.env` (mode 600), then install the timer:
 
 ```bash
 cp systemd/rookery-check.service systemd/rookery-check.timer ~/.config/systemd/user/

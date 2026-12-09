@@ -8,4 +8,6 @@ Description=Rookery remote mail check (types a notice into the saved pane)
 Type=oneshot
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=%h/.rookery/remote/check.env
+# a timer runs outside any herdr pane: force lets the herdr plugin probe and type into the saved pane
+Environment=ROOKERY_HERDR=force
 ExecStart=%h/.local/bin/rookery check

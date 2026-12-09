@@ -169,7 +169,9 @@ class Acceptance(unittest.TestCase):
         self._bind("f-agent", "herdr-pane", "w99:gone2")
         self._bind("f-agent", "tmux-pane", self._tmux_box(logs["f-agent"]))
 
-        env = dict(os.environ, PYTHONUNBUFFERED="1")
+        # the same herdr setting as systemd/rookery-watch.service: a service has no HERDR_ENV
+        env = {k: v for k, v in os.environ.items() if k not in ("HERDR_ENV", "HERDR_PANE_ID")}
+        env.update(PYTHONUNBUFFERED="1", ROOKERY_HERDR="force")
         self.watcher = subprocess.Popen([sys.executable, CLI, "watch", "--root", self.root],
                                         env=env, stdout=subprocess.DEVNULL,
                                         stderr=open(os.path.join(t, "watch.err"), "w"))
