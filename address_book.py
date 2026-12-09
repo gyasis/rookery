@@ -71,6 +71,16 @@ def seed(conn, host=None) -> int:
     return cur.rowcount
 
 
+def touch(conn, agent_id) -> None:
+    """Set nodes.last_seen of a remote agent to now. Makes its nodes row when it has none.
+    Commits."""
+    conn.execute(
+        "INSERT INTO nodes(node_id, kind, status, lifecycle, last_seen) VALUES(?, 'remote', 'idle', "
+        "'persistent', ?) ON CONFLICT(node_id) DO UPDATE SET last_seen=excluded.last_seen",
+        (agent_id, int(time.time())))
+    conn.commit()
+
+
 def _row(cur, r):
     return {d[0]: r[i] for i, d in enumerate(cur.description)}
 

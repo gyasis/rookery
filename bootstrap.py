@@ -67,6 +67,7 @@ _PY_MODULES = [
     "rookery_remote.py",
     "address_book.py",
     "last_resort.py",
+    "node_watch.py",
 ]
 
 

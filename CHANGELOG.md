@@ -6,6 +6,7 @@ Rookery drops the node mesh from before 0.7. Every sender needs a session.
 
 ### Added
 
+- `rookery watch`: one wake watcher per node. It wakes agents within one 2-second tick of new mail and sweeps every 60 seconds. `systemd/rookery-watch.service` installs it. For a remote node, `rookery check --save-pane` saves the agent's pane and `systemd/rookery-check.timer` checks every 5 minutes. The mailroom sets the last-seen time of the `--token-node` identity when it reads its inbox.
 - Wake tiers 3 and 4 (`last_resort.py`): when no pane takes the notice and the mail has waited 5 minutes, the wake starts a fresh headless session in the agent's folder (tier 3, off by default), else runs `notify-send` for you (tier 4). Each runs once for each newest mail. Settings: table `last_resort` of the config.
 - Wake ladder: the wake tries each transport of an agent in tier order (herdr pane first, then other panes), and falls to the next tier when one fails or shows no input box. Each try writes one line to `postmaster/deliveries.jsonl`. The remote check uses the same ladder.
 

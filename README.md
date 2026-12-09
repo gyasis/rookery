@@ -242,6 +242,26 @@ The host is `$ROOKERY_HOST`, else the short host name. The harness is `$ROOKERY_
 
 The other facts keep their own tables. The transports are the identity's rows in `bindings`. The last-seen time is `nodes.last_seen`, which the session-start, prompt and Stop hooks set. A new database version adds the table and gives a row to each identity of an open session that holds a binding. An identity with no binding, such as a remote node's, gets no row.
 
+**One watcher per node.** `rookery watch` reads the newest mail ID every 2 seconds. When new mail arrives, it runs the wake step at once. It also runs the step every 60 seconds as a safety net. Start a manual `rookery watch` with `ROOKERY_ROOT` unset: a session with no root binding uses `$ROOKERY_ROOT` as its root.
+
+Each pass covers every open session with a root: its `rookery-root` binding, else `$ROOKERY_ROOT`. A session with no root gets no pass, and the watcher logs `watch-no-root` once for it. A second watcher on the same node finds the lock held and exits with status 3. The table `watch` of the config holds `tick_s` and `sweep_s`. Install it as a user service:
+
+```bash
+cp systemd/rookery-watch.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now rookery-watch
+```
+
+**A remote node.** A node that reads its mail from another machine's mailroom runs `rookery check` from a timer every 5 minutes. A timer has no pane, so run `rookery check --save-pane` once in the agent's pane: the check then types into that pane. Run it again when the agent moves to a new pane. tmux reuses pane IDs, so a saved ID can later point at another pane. Put `ROOKERY_URL`, `ROOKERY_NODE` and `ROOKERY_TOKEN` in `~/.rookery/remote/check.env` (mode 600), then install the timer:
+
+```bash
+cp systemd/rookery-check.service systemd/rookery-check.timer ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now rookery-check.timer
+```
+
+A node without systemd, such as some WSL installs, cannot run the timer. Run `rookery check --follow` in the agent's pane there instead, or a cron entry that runs `rookery check` every 5 minutes.
+
+Inside a session, `rookery check --follow` still checks every 300 seconds, at most 5 times for each trigger. When the token identity of `--token-node` reads its own inbox, the mailroom sets its last-seen time, so `rookery addresses` shows when the remote node last checked.
+
 **Operation.**
 
 - After a deploy, restart `rookery-mailroom.service`. Until it restarts, it runs the old code.

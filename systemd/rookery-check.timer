@@ -1,0 +1,11 @@
+# Install: cp systemd/rookery-check.* ~/.config/systemd/user/ && systemctl --user daemon-reload
+#          && systemctl --user enable --now rookery-check.timer
+[Unit]
+Description=Rookery remote mail check every 5 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
