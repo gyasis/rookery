@@ -6,6 +6,7 @@ Rookery drops the node mesh from before 0.7. Every sender needs a session.
 
 ### Added
 
+- `rookery send`: a SAY longer than 1,200 characters goes in full to a file in the project folder: `TASK/say-<time>-<pid>.md`. A task name that is not a safe folder name uses `mail/`. The mail keeps the start of the text and a line with the file path, and lists the file under `read`. Rookery writes the file only after the mail passes its checks.
 - `test_acceptance_wake.py`: acceptance 5 to 7 against a real watcher, herdr pane and tmux server (`ROOKERY_ACCEPT=1`). Fixtures `boxagent` and `inboxagent` stand in for agents.
 - Wake tiers 3 and 4: an agent on this machine with no pane binding waits `after_s_unbound` (default 0) in place of `after_s`, so a plain-terminal agent gets tier 3 or 4 on the first wake step. Remote agents keep `after_s`.
 - `rookery watch`: one wake watcher per node. It wakes agents within one 2-second tick of new mail and sweeps every 60 seconds. `systemd/rookery-watch.service` installs it. For a remote node, `rookery check --save-pane` saves the agent's pane and `systemd/rookery-check.timer` checks every 5 minutes. The mailroom sets the last-seen time of the `--token-node` identity when it reads its inbox.

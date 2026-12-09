@@ -6,6 +6,7 @@
 Each case runs `python3 rookery_cli.py send ...` as a subprocess on a temp ROOKERY_DB.
 """
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -90,6 +91,64 @@ class SendTests(Base):
                      ("bad name!", "hi")):
             out = self.cli(*argv)
             self.assertEqual(out.returncode, 2, (argv, out.stderr))
+        self.assertEqual(self.rows(), [])
+
+    def test_long_say_spills_into_a_file_the_mail_points_to(self):
+        long = " ".join(f"word{i}" for i in range(400))          # about 3,000 characters
+        out = self.cli("researcher", long, "--task", "TASK-1", "--read", "notes.md", "--json")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        [row] = self.rows()
+        body = json.loads(row["body"])
+        self.assertLessEqual(len(body["say"]), 1200)
+        self.assertTrue(long.startswith(body["say"].split("\n\n[Message cut.")[0]))
+        self.assertEqual(body["read"][0], "notes.md")
+        path = body["read"][1]
+        self.assertIn(path, body["say"])
+        self.assertEqual(os.path.dirname(path), os.path.join(self.root, "TASK-1"))
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), long + "\n")
+
+    def test_say_within_the_limit_writes_no_file(self):
+        say = "x" * 1200
+        out = self.cli("researcher", say, "--task", "T2", "--json")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        body = json.loads(self.rows()[0]["body"])
+        self.assertEqual(body["say"], say)
+        self.assertNotIn("read", body)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "T2")))
+
+    def test_dot_task_name_spills_into_the_mail_folder(self):
+        out = self.cli("researcher", "y " * 1000, "--task", ".hidden", "--json")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        body = json.loads(self.rows()[0]["body"])
+        self.assertEqual(os.path.dirname(body["read"][0]), os.path.join(self.root, "mail"))
+
+    def test_refused_long_mail_leaves_no_file(self):
+        out = self.cli("researcher", "z " * 1000, "--task", "T3", "--kind", "chat")
+        self.assertEqual(out.returncode, 2, out.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "T3")))
+        self.assertEqual(self.rows(), [])
+
+    def test_multibyte_say_spills_and_still_sends(self):
+        # 1,300 emoji: over the 1,200-character spill limit AND over the byte limit of the
+        # block if the cut were by characters only (validate counts UTF-8 bytes).
+        say = "🙂" * 1300
+        out = self.cli("researcher", say, "--task", "TASK-9", "--json")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        body = json.loads(self.rows()[0]["body"])
+        self.assertLessEqual(len(body["say"]), 1200)
+        raw = json.dumps(body, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+        self.assertLessEqual(len(raw.encode("utf-8")), 4096)
+        with open(body["read"][0], encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), say + "\n")
+
+    def test_send_to_ended_session_leaves_no_spill_file(self):
+        RI.end_session(self.conn, "beta")
+        self.conn.commit()
+        say = "z " * 1000                       # over the spill limit
+        out = self.cli("bme", say, "--task", "GONE", env=self.env(ROOKERY_SESSION="beta"))
+        self.assertEqual(out.returncode, 3, out.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "GONE")))
         self.assertEqual(self.rows(), [])
 
     def test_loop_breaker_holds_after_the_limit(self):

@@ -114,7 +114,7 @@ rookery sweep --session alpha --root ~/.rookery/projects/<project>
 
 Note: do not run `rookery turn` for a turn in a Claude Code session that has the Rookery hooks installed. The Stop hook already sends the block of that turn, so `rookery turn` sends it a second time. Use `rookery turn` for agents that have no hooks, such as Codex.
 
-To send one mail now, without a turn, run `rookery send TO "SAY" --task TASK --kind KIND`. It goes through the same checks as a block. The sender is always your identity: there is no `--as`.
+To send one mail now, without a turn, run `rookery send TO "SAY" --task TASK --kind KIND`. It goes through the same checks as a block. The sender is always your identity: there is no `--as`. A SAY longer than 1,200 characters goes in full to a file, `TASK/say-<time>-<pid>.md` in the project folder. The mail keeps the start of the text and a line with the file path, and lists the file under `read`.
 
 ## Build a team: rookery up
 
