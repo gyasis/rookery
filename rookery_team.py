@@ -155,7 +155,7 @@ def load(path, config=None, session=None, make_name=None) -> dict:
             problems.append("The role must be reader, writer or boss.")
         repo = None
         if role == "boss" and (a.get("claims") or a.get("repo") is not None or a.get("task_id") is not None):
-            problems.append("A boss reads files and holds no claims. Remove claims, repo and task_id.")
+            problems.append("A boss reads files and holds no claims. Remove the claims, the repo and the task_id.")
         if role == "writer":
             task_id = a.get("task_id")
             if not isinstance(task_id, str) or not task_id:
@@ -210,7 +210,7 @@ def load(path, config=None, session=None, make_name=None) -> dict:
             elif harness in HARNESSES and "cmd" not in a \
                     and not ((config.get("harness") or {}).get(harness) or {}).get("model_cmd"):
                 problems.append(f"The harness {harness} has no model_cmd. "
-                                "Remove the model, or set cmd to the command that starts it.")
+                                "Remove the model, or set cmd to the command that runs it.")
         if "cmd" in a:
             c = a["cmd"]
             if not isinstance(c, list) or not c or not all(isinstance(x, str) and x for x in c):

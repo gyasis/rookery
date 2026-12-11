@@ -133,15 +133,19 @@ Rookery gives you durable mail. Use these commands only.
 - Run `rookery send TO "SAY"` to send one mail now.
 
 To send mail at the end of a turn, end your final message with one fenced block. The info string is `rookery`.
-The block holds one JSON object. Put nothing after it. Write no block when you have nothing to send.
-You must set `to`, `task`, `kind`, `say` and `status`. Run `rookery identity show` if you need your name.
+
+1. Make the block hold one JSON object.
+2. Set `to`, `task`, `kind`, `say` and `status`.
+3. Put nothing after the block.
+
+Write no block when you have nothing to send. Run `rookery identity show` if you need your name.
 The full contract is in the Rookery skill.
 
 ```rookery
 {{"to": "NAME", "task": "TASK-ID", "kind": "status", "say": "TEXT", "status": "in-progress"}}
 ```
 
-Do not poll. Do not sleep. Do not schedule inbox checks.
+Rookery tells you when mail arrives. Never poll, sleep or schedule inbox checks.
 
 ## Where to look
 
@@ -261,7 +265,8 @@ This folder is the shared root of one project. Each folder has one job.
 - `logs/`: the logs of Rookery.
 - `postmaster/`: the state of the postmaster.
 
-Read your own `CLAUDE.md` in your workspace first. Read the roster before you ask the user.
+Read your own `CLAUDE.md` in your workspace first.
+Then read the roster before you ask the user.
 Use the `rookery` commands to read and send mail.
 """
     path = os.path.join(root, "ROOKERY.md")

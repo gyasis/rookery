@@ -239,12 +239,15 @@ class UpBuild(unittest.TestCase):
         d = os.path.join(self.root, "agents", "auth-fix")
         os.makedirs(d)
         os.chmod(d, 0o500)
-        try:
-            r = self.up(self.team, "--no-launch", code=2)
+        try:     # one agent's file error does not stop the others: the report names each agent
+            r = self.up(self.team, "--no-launch")
             self.assertNotIn("Traceback", r.stderr)
-            self.assertIn("Rookery saved the agents", r.stderr)
-            r = self.up(self.team, "--no-launch", "--json", code=2)
-            self.assertFalse(json.loads(r.stdout)["ok"])
+            self.assertIn("scout: not started:", r.stdout)
+            self.assertIn("Permission denied", r.stdout)
+            r = self.up(self.team, "--no-launch", "--json")
+            got = json.loads(r.stdout)
+            self.assertFalse(got["ok"])
+            self.assertTrue(all(a["launch"].startswith("not started") for a in got["agents"]))
         finally:
             os.chmod(d, 0o700)
         r = self.up(self.team, "--no-launch")

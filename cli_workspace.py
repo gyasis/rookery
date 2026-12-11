@@ -267,7 +267,7 @@ def _launch_agent(conn, config, session, a, ws, root, host):
     try:
         kind = a.get("binding") or config.get("default_binding")
         if not kind:
-            raise _LaunchFail("no binding kind is set")
+            raise _LaunchFail("The binding has no kind.")
         live = _alive(conn, config, session, a, kind)
         if live:
             return "running", live, None
@@ -433,7 +433,7 @@ def _fresh_name(make=None, tries=NAME_TRIES):
                 return name
     finally:
         conn.close()
-    raise _Bad(f"Rookery made {tries} session names and every one is taken. "
+    raise _Bad(f"Rookery made {tries} session names and each name already exists. "
                "Run it again, or choose a name with --session NAME.")
 
 
@@ -770,7 +770,7 @@ def add_parser(subparsers):
     f.add_argument("--message", required=True, help="Commit message.")
     f.add_argument("--json", action="store_true", help="Print one JSON object.")
     f.set_defaults(func=cmd_finish)
-    g = subparsers.add_parser("gc", help="List stale worktree rows. Deletes nothing.")
+    g = subparsers.add_parser("gc", help="List stale worktree rows. It removes nothing.")
     g.add_argument("--json", action="store_true", help="Print a JSON list.")
     g.set_defaults(func=cmd_gc)
     r = subparsers.add_parser("regen", help="Write the generated views again from the database.")

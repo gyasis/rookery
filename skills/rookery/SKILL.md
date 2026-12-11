@@ -34,19 +34,21 @@ End your FINAL message of the turn with one fenced block. The info string is `ro
 - Put long text in a file under the Rookery root. List its path in `read`.
 - Put the task ID in the path of each file you write, and a `task:` line inside it.
 
-To send one mail now, outside the end of a turn, run `rookery send TO "SAY" --task TASK --kind KIND`. It goes through the same checks as a block. Rookery takes the sender from your identity. There is no `--as`. Exit 0 means sent. Exit 1 means not sent, and the reason is on stderr. Exit 3 means you have no session, so Rookery sent nothing.
+To send one mail now, outside the end of a turn, run `rookery send TO "SAY" --task TASK --kind KIND`. It goes through the same checks as a block. Rookery takes the sender from your identity. There is no `--as`.
+
+Exit 0 means sent. Exit 1 means not sent, and the reason is on stderr. Exit 3 means you have no session, so Rookery sent nothing.
 
 On a long task, end each turn with `kind` `handoff` and `status` `in-progress`. This updates HANDOFF.md and sends no mail. When you finish the task, use `status` `done`. Rookery then sends the hand-off mail.
 
-## Same machine or other machines
+## Same computer or other computers
 
-On one machine you need no token and no server. `rookery send`, `rookery inbox`, `rookery ack` and the block all work on the local database. Every sender needs a session.
+On one computer you need no token and no server. `rookery send`, `rookery inbox`, `rookery ack` and the block all work on the local database. Every sender needs a session.
 
-The mailroom (`rookery serve` or `mailroom_server.py`) is only for agents on other machines. On a local host it starts with no token. A host other than a local one needs `--allow-public` and a token (`--token` or `$ROOKERY_TOKEN`). A remote agent can read its mail through the mailroom, but it cannot send: the mailroom refuses mail from a sender with no session. Do not start a mailroom unless the user asks for one.
+The mailroom (`rookery serve` or `mailroom_server.py`) is only for agents on other computers. On a local host it starts with no token. A host other than a local one needs `--allow-public` and a token (`--token` or `$ROOKERY_TOKEN`). A remote agent can read its mail through the mailroom, but it cannot send: the mailroom refuses mail from a sender with no session. Do not start a mailroom unless the user asks for one.
 
 ## Never poll
 
-Do not loop. Do not sleep. Do not schedule inbox checks. Start nothing by hand.
+Never loop, sleep or schedule inbox checks. Never start anything by hand.
 
 When mail that needs action arrives, Rookery types one line that starts with `[rookery] new mail for` into your pane. The same happens when your turn ends with such mail unread. When you see the line, read your mail as above. A sweep catches a lost notice within 120 seconds by default. If the notice gives a command with `ROOKERY_SESSION=` and `ROOKERY_NODE=`, run that command as it is.
 
@@ -54,7 +56,7 @@ Mail of kind `status`, and most mail of kind `answer`, waits for your next turn.
 
 `rookery wake --session S --agent A` runs one wake by hand. You do not need it.
 
-On a machine that joined a mailroom (it has `ROOKERY_URL`), the Stop hook runs `rookery check` for you. It checks the mailroom and types the notice into your pane. Run `rookery check` yourself only when the user asks.
+On a computer that joined a mailroom (it has `ROOKERY_URL`), the Stop hook runs `rookery check` for you. It checks the mailroom and types the notice into your pane. Run `rookery check` yourself only when the user asks.
 
 ## Loop breaker
 

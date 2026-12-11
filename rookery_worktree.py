@@ -153,7 +153,7 @@ def _row_for(conn, session, name):
     sess = ri.get_session(conn, session) if session else None
     if sess is None:
         raise Refusal(f"No session {session!r}. Pass --session with a session name, or set ROOKERY_SESSION."
-                      if session else "No session. Pass --session NAME, or set ROOKERY_SESSION.")
+                      if session else "No session. Pass the option --session NAME, or set the variable ROOKERY_SESSION.")
     ident = ri.get_identity(conn, name, sess["session_id"])
     row = None
     if ident is not None:
