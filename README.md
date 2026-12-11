@@ -114,7 +114,7 @@ rookery sweep --session alpha --root ~/.rookery/projects/<project>
 
 Note: do not run `rookery turn` for a turn in a Claude Code session that has the Rookery hooks installed. The Stop hook already sends the block of that turn, so `rookery turn` sends it a second time. Use `rookery turn` for agents that have no hooks, such as Codex.
 
-To send one mail now, without a turn, run `rookery send TO "SAY" --task TASK --kind KIND`. It goes through the same checks as a block. The sender is always your identity: there is no `--as`.
+To send one mail now, without a turn, run `rookery send TO "SAY" --task TASK --kind KIND`. It goes through the same checks as a block. The sender is always your identity: there is no `--as`. A SAY longer than 1,200 characters goes in full to a file, `TASK/say-<time>-<pid>.md` in the project folder. The mail keeps the start of the text and a line with the file path, and lists the file under `read`.
 
 ## Build a team: rookery up
 
@@ -195,11 +195,15 @@ An agent sees new mail at a turn boundary. An idle agent sees nothing until some
 
 **Events.** Each step that makes a mail `pending` starts one detached `rookery wake --session S --agent A` for the recipient. The steps: the gate when it stores a mail, a release, an unquarantine, a requeue from the dead-letter queue, and a bounce. The screener is one more step, when it delivers a held mail. The send returns before the wake runs. A wake that fails never changes the send. The Stop hook starts the same wake when a turn ends with mail that needs action and no notice announced it.
 
-The wake applies the rules of the postmaster. These are the push gate, the record of announced mail in `postmaster/pushed/`, the idle check, `busy-stale`, the herdr probe and the back-off. Only one wake runs for an agent at a time. It holds `postmaster/lock/AGENT_ID.lock`, and a second wake logs `wake-busy` and exits. After a push the holder reads the pending mail again, at most 3 rounds. Each wake writes one log line with its outcome. The outcomes: `pushed`, `nothing`, `busy`, `wake-busy`, `backoff-wait`, `wake-failed`, `no-idle-state`, `pane-gone`, `draft-in-box`, `no-wake-binding`, `no-root`, `lock-failed` and `unsafe-name`.
+The wake applies the rules of the postmaster. These are the push gate, the record of announced mail in `postmaster/pushed/`, the idle check, `busy-stale`, the herdr probe and the back-off. Only one wake runs for an agent at a time. It holds `postmaster/lock/AGENT_ID.lock`, and a second wake logs `wake-busy` and exits. After a push the holder reads the pending mail again, at most 3 rounds. Each wake writes one log line with its outcome. The outcomes: `pushed`, `nothing`, `busy`, `wake-busy`, `backoff-wait`, `wake-failed`, `no-idle-state`, `pane-gone`, `draft-in-box`, `no-agent-box`, `no-wake-binding`, `no-root`, `lock-failed` and `unsafe-name`.
 
-The wake does not type into an input box that has text. `herdr agent prompt` adds to the text in the box, so a draft and the notice would go to the agent as one prompt. Before it types, the wake reads the input line of the pane. If the line has text, the wake logs `draft-in-box` with the length of the text and tries again in the next round. The check knows the input line of Claude, Codex and Kimi. It drops dim text, because that is a placeholder. For other agents, or when the input line is not on the screen, the wake types as before. Set `draft_wait` to `false` in the config to turn the check off.
+The wake does not type into an input box that has text. `herdr agent prompt` adds to the text in the box, so a draft and the notice would go to the agent as one prompt. Before it types, the wake reads the input line of the pane. If the line has text, the wake logs `draft-in-box` with the length of the text and tries again in the next round. The check knows the input line of Claude, Codex and Kimi. It drops dim text, because that is a placeholder. For other agents, or when the input line is not on the screen, the wake types as before, except in a pane that herdr does not list (see below). Set `draft_wait` to `false` in the config to turn the check off.
 
 **Agents with no turn hook.** Only the Claude Code hooks and the pi/omp extension write `state/turn.json`. For any other agent (Kimi, Codex, an agent started by hand), the wake asks herdr for the state of its `herdr-pane` binding. `idle` and `done` get the notice, and `working` waits. The notice then gives the full command, `ROOKERY_SESSION=S ROOKERY_NODE=NAME rookery inbox`, so the agent needs no Rookery variables in its process. Set `herdr_probe` to `false` to turn this off. The back-off record is `postmaster/backoff/AGENT_ID.json`, so it lasts between wakes.
+
+**Panes that herdr does not list.** Herdr does not list every agent pane as an agent, and `herdr agent prompt` fails for a pane it does not list. For such a pane the wake uses the wake entry `herdr-pane-undetected` (`herdr pane run`). It types only when the pane shows the input line of Claude, Codex or Kimi. Thus it does not type into a plain shell. With no input line on the screen, it logs `no-agent-box` and tries again in the next round. A draft in the box still logs `draft-in-box`.
+
+Herdr gives no busy state for such a pane, so the notice can arrive while the agent works. The wake logs `pane-gone` only when herdr answers `pane_not_found`. A user config that has no `herdr-pane-undetected` entry gets the default entry when Rookery reads the config. The file does not change.
 
 The wake finds the project root in the `rookery-root` binding of the session, else in `ROOKERY_ROOT`, else in `--root`. With none, it logs `no-root`, and the sweep covers the mail.
 
@@ -212,6 +216,55 @@ The wake finds the project root in the `rookery-root` binding of the session, el
 **Kill switch.** `ROOKERY_WAKE=off` in the environment stops every event spawn. No wake, no screening pass, no sweep from `rookery up`, and no remote check from a hook start. `rookery wake`, `rookery sweep` and `rookery check` still run when you call them.
 
 **Cost.** No wake path calls a model. The number of wakes grows with the mail, not with the number of agents. An idle hour costs 12 sweep rounds and 0 model calls.
+
+**The ladder.** An agent can hold more than one transport: a herdr pane, a tmux pane, or both. The wake tries them in tier order. Tier 1 is the herdr pane. Tier 2 is each other pane kind, in binding order. When a tier fails, or its pane shows no agent input box, the next tier tries.
+
+A draft in an input box stops the ladder, because a person types there. When every tier fails, the wake logs `wake-failed` with each error and backs off. The remote check uses the same ladder. A command can type the notice and still fail. Then the next tier types it a second time.
+
+Each tier that the wake tries writes one line to `postmaster/deliveries.jsonl` under the root: the mail ID, the tier, the transport, the result and the error. A wait, such as a draft or a pane with no input box, writes no line.
+
+**Tiers 3 and 4.** Sometimes no pane takes the notice. The pane is gone, or the agent has no binding. Or every pane tier failed, or no pane shows an input box. Then the wake checks the age of the oldest new mail. When that mail is between 5 minutes and 24 hours old, the wake tries tier 3, then tier 4.
+
+An agent on this machine with no pane binding at all, such as one in a plain terminal, has no route a wait could save. For that agent the wait is 0, so tier 3 or 4 runs on the first wake step. A remote agent, or one with no address-book row, keeps the 5-minute wait, because a remote node reads its mail on its own. An agent with no turn hook and only a tmux pane gets tier 3 or 4, not tier 2. Rookery cannot see that agent's state through tmux, so the wake does not type into its pane. The wake tries tiers 3 and 4 once for each newest mail of the agent.
+
+- Tier 3 starts a fresh headless session of the agent's harness in the folder from the address book. The session gets `ROOKERY_SESSION` and `ROOKERY_NODE`, and reads the mail with `rookery inbox`. Tier 3 is off by default, because each start is a paid model call. It also needs free memory (`min_free_mb`), and the starts across all agents stay under `max_per_hour`. Its output goes to `postmaster/last_resort/AGENT-MAIL.log`.
+- Tier 4 runs `notify-send` with the agent's name and the notice, so you see it on the desktop. It runs when tier 3 is off or cannot start.
+
+The table `last_resort` in `~/.rookery/config.json` holds `after_s`, `after_s_unbound`, `max_age_s`, `headless` and `human`. The `headless` table holds `enabled`, `min_free_mb`, `max_per_hour` and an `argv` for each harness. Only `claude` has a headless command by default. An agent with another harness goes to tier 4. A tier-3 start counts the mail as announced. A tier-4 notice does not, so the pane tiers keep trying.
+
+When the herdr server is down, a hookless agent has no turn state, so its mail also goes to tiers 3 and 4. Give the watcher the same `ROOKERY_HOST` the hooks use: a row written under one name and a watcher that knows another keeps the 5-minute wait. The memory check reads `/proc/meminfo`, so tier 3 starts only on Linux. The hourly cap is not locked across processes, so two wakes at the same moment can pass it together.
+
+The default headless command may run only `rookery` commands, because a mail can carry hostile instructions and no person watches the session. It loads only the project's settings, so your user hooks do not block it, and the Rookery turn hooks do not run in it. An old `~/.rookery/config.json` keeps its own `last_resort` table. Remove that table to get the new default.
+
+**Address book.** `rookery addresses` lists each agent of the open sessions: its host, harness, folder, transports and last-seen time. Add `--session NAME` for one session, or `--json` for a list.
+
+`rookery up` writes each agent's row in table `addresses`, and the session-start hook updates it. An agent with no hooks, such as Kimi, still gets its row from `up`. The row holds the host, the harness, the folder and the contract file. `up` gives the folder that it starts the agent in: the writer's worktree, else the agent's workspace. `up` also sets `ROOKERY_HARNESS` for the agents it starts.
+
+The host is `$ROOKERY_HOST`, else the short host name. The harness is `$ROOKERY_HARNESS`, else `claude` in a Claude Code hook. The contract is `$ROOKERY_CONTRACT`.
+
+The other facts keep their own tables. The transports are the identity's rows in `bindings`. The last-seen time is `nodes.last_seen`, which the session-start, prompt and Stop hooks set. A new database version adds the table and gives a row to each identity of an open session that holds a binding. An identity with no binding, such as a remote node's, gets no row.
+
+**Acceptance test.** `ROOKERY_ACCEPT=1 python3 -m unittest test_acceptance_wake` runs a real watcher against a real herdr pane, a private tmux server and stand-in agents. It checks that each tier wakes its agent within 60 seconds, and that a failed tier falls to the next. It needs a herdr session and tmux, and it starts no model. Without `ROOKERY_ACCEPT=1` it skips.
+
+**One watcher per node.** `rookery watch` reads the newest mail ID every 2 seconds. When new mail arrives, it runs the wake step at once. It also runs the step every 60 seconds as a safety net. Start a manual `rookery watch` with `ROOKERY_ROOT` unset: a session with no root binding uses `$ROOKERY_ROOT` as its root.
+
+Each pass covers every open session with a root: its `rookery-root` binding, else `$ROOKERY_ROOT`. A session with no root gets no pass, and the watcher logs `watch-no-root` once for it. A second watcher on the same node finds the lock held and exits with status 3. The table `watch` of the config holds `tick_s` and `sweep_s`. Install it as a user service:
+
+```bash
+cp systemd/rookery-watch.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now rookery-watch
+```
+
+**A remote node.** A node that reads its mail from another machine's mailroom runs `rookery check` from a timer every 5 minutes. A timer has no pane, so run `rookery check --save-pane` once in the agent's pane: the check then types into that pane. The unit sets `ROOKERY_HERDR=force`, because a timer has no pane env for the herdr probes. Run it again when the agent moves to a new pane. tmux reuses pane IDs, so a saved ID can later point at another pane. Put `ROOKERY_URL`, `ROOKERY_NODE` and `ROOKERY_TOKEN` in `~/.rookery/remote/check.env` (mode 600), then install the timer:
+
+```bash
+cp systemd/rookery-check.service systemd/rookery-check.timer ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now rookery-check.timer
+```
+
+A node without systemd, such as some WSL installs, cannot run the timer. Run `rookery check --follow` in the agent's pane there instead, or a cron entry that runs `rookery check` every 5 minutes.
+
+Inside a session, `rookery check --follow` still checks every 300 seconds, at most 5 times for each trigger. When the token identity of `--token-node` reads its own inbox, the mailroom sets its last-seen time, so `rookery addresses` shows when the remote node last checked.
 
 **Operation.**
 
@@ -371,6 +424,7 @@ is the dispatcher; see QUICKSTART for the wiring.
 | `postmaster.py` | the wake rules (`wake_one`) and the session sweep (`rookery sweep`) |
 | `rookery_wake.py` | `rookery wake`: one wake for one agent under a lock; the detached spawn and the event hook `after_pending` |
 | `rookery_remote.py` | `rookery check`: the remote check of the mailroom and its bounded follower |
+| `address_book.py` | `rookery addresses`: the address book (table `addresses`) and its lookup |
 | `security.py` | **swappable** SecurityPolicy: auth · authz · credential mint/resolve · inbound message inspection |
 | `mail_gate.py` | the one door for every send: session check, recipient, screening, loop breaker |
 | `policy_example.py` | reference hardened policy (template) — blocks injection patterns, denies a sensitive node |

@@ -53,6 +53,8 @@ class TestOutcomes(Split):
         self.assertEqual(self.one(), "no-idle-state")
 
     def test_no_wake_binding(self):
+        # no human tier: the outcome stays no-wake-binding whatever the tier 3/4 wait rules say
+        self.config["last_resort"] = {"human": []}
         other = __import__("rookery_identity").new_identity(self.conn, self.sid, "unbound")
         self.set_state("unbound", "idle")
         self.mail(to=other)

@@ -1,0 +1,17 @@
+# rookery-watch: the wake watcher of this node. One per node.
+# Install: cp systemd/rookery-watch.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#          && systemctl --user enable --now rookery-watch
+[Unit]
+Description=Rookery wake watcher (new mail wakes idle agents; 60 s sweep)
+After=default.target
+
+[Service]
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# a service runs outside any herdr pane: force lets the herdr plugin probe and type into panes
+Environment=ROOKERY_HERDR=force
+ExecStart=%h/.local/bin/rookery watch
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

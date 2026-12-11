@@ -101,6 +101,7 @@ class TestHerdrFallback(HooklessBase):
         other = RI.new_identity(self.conn, self.sid, "gone")
         RI.bind(self.conn, self.sid, other["agent_id"], "herdr-pane", "w1:p9")
         self.herdr("idle")                       # herdr lists w1:p2 only
+        os.environ["ROOKERY_FIXTURE_GONE"] = "w1:p9"
         self.mail(to=other)
         self.loop()
         self.assertEqual([c for c in self.calls() if c[2] == "w1:p9"], [])
@@ -353,3 +354,68 @@ class TestTeamFile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUndetectedPane(HooklessBase):
+    """herdr lists only some agent panes. A pane it does not list but that exists is typed into
+    with `pane run`, and only when it shows an agent input box."""
+    BOX = TestDraftInBox.BOX
+
+    def setUp(self):
+        super().setUp()
+        os.environ["ROOKERY_FIXTURE_ALIVE"] = "w1:p2"     # herdr lists no agent, the pane exists
+
+    def tearDown(self):
+        for k in ("HERDR_SCREEN", "ROOKERY_FIXTURE_ALIVE"):
+            os.environ.pop(k, None)
+        super().tearDown()
+
+    def test_hookless_agent_with_empty_box_is_woken_by_pane_run(self):
+        os.environ["HERDR_SCREEN"] = self.BOX % ""
+        self.mail()
+        self.loop()
+        calls = self.calls()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(calls[0][:3], ["pane", "run", "w1:p2"])
+        self.assertIn("ROOKERY_NODE=law-counsel rookery inbox", calls[0][3])
+        self.assertFalse(self.has_log("pane-gone"), self.log_lines())
+
+    def test_hooked_agent_in_undetected_pane_is_woken_by_pane_run(self):
+        self.set_state("law-counsel", "idle")
+        os.environ["HERDR_SCREEN"] = self.BOX % ""
+        self.mail()
+        self.loop()
+        self.assertEqual([c[:3] for c in self.calls()], [["pane", "run", "w1:p2"]])
+
+    def test_no_input_box_is_not_typed_into(self):
+        os.environ["HERDR_SCREEN"] = "gyasis@razer:~$ "
+        self.mail()
+        self.loop()
+        self.assertEqual(self.calls(), [])
+        self.assertTrue(self.has_log("no-agent-box"), self.log_lines())
+
+    def test_draft_in_undetected_pane_waits(self):
+        os.environ["HERDR_SCREEN"] = self.BOX % "half a question"
+        self.mail()
+        self.loop()
+        self.assertEqual(self.calls(), [])
+        self.assertTrue(self.has_log("draft-in-box"), self.log_lines())
+
+    def test_kimi_box_counts_without_a_known_kind(self):
+        os.environ["HERDR_SCREEN"] = "╭──╮\n│ > │\n╰──╯"
+        self.mail()
+        self.loop()
+        self.assertEqual([c[:2] for c in self.calls()], [["pane", "run"]])
+
+    def test_detected_pane_keeps_agent_prompt(self):
+        self.herdr("idle")
+        self.mail()
+        self.loop()
+        self.assertEqual([c[:2] for c in self.calls()], [["agent", "prompt"]])
+
+    def test_unreadable_screen_is_not_typed_into(self):
+        os.environ.pop("HERDR_SCREEN", None)          # pane read prints nothing
+        self.mail()
+        self.loop()
+        self.assertEqual(self.calls(), [])
+        self.assertTrue(self.has_log("no-agent-box"), self.log_lines())

@@ -6,6 +6,14 @@ Rookery drops the node mesh from before 0.7. Every sender needs a session.
 
 ### Added
 
+- `rookery send`: a SAY longer than 1,200 characters goes in full to a file in the project folder: `TASK/say-<time>-<pid>.md`. A task name that is not a safe folder name uses `mail/`. The mail keeps the start of the text and a line with the file path, and lists the file under `read`. Rookery writes the file only after the mail passes its checks.
+- `test_acceptance_wake.py`: acceptance 5 to 7 against a real watcher, herdr pane and tmux server (`ROOKERY_ACCEPT=1`). Fixtures `boxagent` and `inboxagent` stand in for agents.
+- Wake tiers 3 and 4: an agent on this machine with no pane binding waits `after_s_unbound` (default 0) in place of `after_s`, so a plain-terminal agent gets tier 3 or 4 on the first wake step. Remote agents keep `after_s`.
+- `rookery watch`: one wake watcher per node. It wakes agents within one 2-second tick of new mail and sweeps every 60 seconds. `systemd/rookery-watch.service` installs it. For a remote node, `rookery check --save-pane` saves the agent's pane and `systemd/rookery-check.timer` checks every 5 minutes. The mailroom sets the last-seen time of the `--token-node` identity when it reads its inbox.
+- Wake tiers 3 and 4 (`last_resort.py`): when no pane takes the notice and the mail has waited 5 minutes, the wake starts a fresh headless session in the agent's folder (tier 3, off by default), else runs `notify-send` for you (tier 4). Each runs once for each newest mail. Settings: table `last_resort` of the config.
+- Wake ladder: the wake tries each transport of an agent in tier order (herdr pane first, then other panes), and falls to the next tier when one fails or shows no input box. Each try writes one line to `postmaster/deliveries.jsonl`. The remote check uses the same ladder.
+
+- `rookery addresses` and table `addresses`: the address book. `rookery up` and the session-start hook write one row for each agent, with its host, harness, folder and contract file. `rookery up` sets `ROOKERY_HARNESS` for the agents it starts. The lookup joins the transports from `bindings`, the last-seen time from `nodes` and the task from `up_agents`. The prompt and Stop hooks now set `nodes.last_seen`. `ROOKERY_HOST`, `ROOKERY_HARNESS` and `ROOKERY_CONTRACT` set the host, the harness and the contract.
 - `mailroom_server.py --token-node SESSION:NAME`. A `POST /send` with the bearer token sends as identity NAME in the open session SESSION, through the normal gate (recipient check, loop limits, screening). A `sender` other than NAME gets 403 `wrong-sender`. A closed or missing session or identity still gets 403 `no-session`. The flag needs a token. A2A sends do not change.
 
 ### Removed
@@ -21,6 +29,7 @@ Rookery drops the node mesh from before 0.7. Every sender needs a session.
 
 ### Fixed
 
+- The wake reaches agent panes that herdr does not list as agents. Before, `herdr agent prompt` failed for such a pane, or the wake logged `pane-gone` for a live pane, and the agent never got the notice. Now the wake types into such a pane with the new wake entry `herdr-pane-undetected` (`herdr pane run`). It types only when the screen shows the input line of Claude, Codex or Kimi. Else it logs the new outcome `no-agent-box` and tries again in the next round. `pane-gone` now means that herdr answers `pane_not_found`. The follower wake of `rookery check` uses the same rule. A user config with no `herdr-pane-undetected` entry gets the default entry when Rookery reads it.
 - A Claude agent with `model` now starts through `claude-ollama`, which sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the real context window of the model. Before, Claude Code assumed 200k tokens for a model it does not know and compacted too early.
 
 ### Added

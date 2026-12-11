@@ -1,0 +1,13 @@
+# rookery-check: one check of the remote mailroom for this node. rookery-check.timer runs it.
+# ~/.rookery/remote/check.env (mode 600) holds ROOKERY_URL, ROOKERY_NODE and ROOKERY_TOKEN.
+# Run `rookery check --save-pane` once in the agent's pane, so the check knows where to type.
+[Unit]
+Description=Rookery remote mail check (types a notice into the saved pane)
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=%h/.rookery/remote/check.env
+# a timer runs outside any herdr pane: force lets the herdr plugin probe and type into the saved pane
+Environment=ROOKERY_HERDR=force
+ExecStart=%h/.local/bin/rookery check

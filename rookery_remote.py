@@ -157,19 +157,23 @@ def check_once(url, token, node, config, run=subprocess.run, opener=None, env=No
             return out
         env = os.environ if env is None else env
         import rookery_identity
-        entry = value = None
+        import postmaster
         wake_cfg = (config or {}).get("wake") or {}
-        for kind, val in rookery_identity.bindings_from(env, None, config or {}):
-            if wake_cfg.get(kind):
-                entry, value = wake_cfg[kind], val
-                break
-        if entry is None:
+        rungs = postmaster.ladder(wake_cfg, rookery_identity.bindings_from(env, None, config or {})
+                                  or saved_pane(node))
+        if not rungs:
             _save_announced(node, announced)
             out["outcome"] = "no-wake-binding"
             return out
-        import postmaster
-        err = postmaster.type_notice(entry, value, _notice(node, new), run)
-        if err:
+        outcome, attempts = postmaster.deliver(wake_cfg, rungs, _notice(node, new), {"now": now()}, run,
+                                                draft_wait=False)
+        out["attempts"] = attempts
+        if outcome == "no-agent-box":      # no agent input box on screen yet: try again next round
+            out["outcome"] = "no-agent-box"
+            return out
+        postmaster.log_attempts(None, attempts, node=node, mail_ids=sorted(int(r["id"]) for r in new))
+        if outcome != "pushed":
+            err = "; ".join(a["reason"] for a in attempts if a["result"] == "failed")
             delay = min(state["delay"] * 2, BACKOFF_MAX) if state["delay"] else BACKOFF_START
             _save_announced(node, announced, retry_after=now() + delay, delay=delay)
             out.update(outcome="wake-failed", reason=err, retry_in=delay)
@@ -183,6 +187,26 @@ def check_once(url, token, node, config, run=subprocess.run, opener=None, env=No
     finally:
         if lock is not None:
             lock.close()
+
+
+def saved_pane(node):
+    """The bindings that `rookery check --save-pane` wrote for node: a list of (kind, value), else []."""
+    try:
+        with open(_remote_path(node, ".pane")) as fh:
+            got = json.load(fh)
+        return [(str(k), str(v)) for k, v in got if k and v]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def save_pane(node, env, config):
+    """Write the pane bindings of this shell for node, so a check that runs outside the pane (a timer)
+    can type into it. Returns the bindings written."""
+    import rookery_identity
+    got = rookery_identity.bindings_from(env, None, config or {})
+    if got:
+        turn_block.write_json_atomic(_remote_path(node, ".pane"), [list(b) for b in got])
+    return got
 
 
 def _remote_path(node, ext):
@@ -283,6 +307,13 @@ def cmd_check(args):
         config = rookery_identity.load_config(persist=False)
     except Exception:
         config = {}
+    if getattr(args, "save_pane", False):
+        got = save_pane(node, os.environ, config)
+        if not got:
+            print("rookery check: this shell shows no pane to save (no herdr or tmux variable)", file=sys.stderr)
+            raise SystemExit(1)
+        print(f"saved pane for {node}: " + ", ".join(f"{k}:{v}" for k, v in got))
+        return
     if getattr(args, "follower", False):
         try:
             run_follower(url, os.environ.get("ROOKERY_TOKEN"), node, config)
@@ -298,5 +329,7 @@ def add_parser(subparsers):
     p.add_argument("--json", action="store_true", help="Print the result as JSON.")
     p.add_argument("--follow", action="store_true",
                    help="Check now and every 300 s, at most 5 checks per trigger, in a detached follower.")
+    p.add_argument("--save-pane", action="store_true",
+                   help="Save this pane for the node, so a check from a timer types into it.")
     p.add_argument("--follower", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_check)

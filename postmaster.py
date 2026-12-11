@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 
+import last_resort
 import plugins
 import rookery_identity
 import rookery_wake
@@ -78,7 +79,8 @@ NO_PUSH_KINDS = ("status",)       # "answer" pushes only for an open ask (_needs
 def _herdr_state(conn, config, ident, probe_state, now_ts):
     """Feature 006 FR-001: the turn state of a hookless identity, read from herdr.
     (idle | busy | pane-gone | no-idle-state, reason or None). herdr idle/done is idle, working is busy.
-    No answer for the pane while herdr lists other agents is pane-gone (FR-006).
+    A pane that exists but that herdr does not list as an agent is idle: wake_one types into it only
+    when it shows an agent input box. A pane herdr reports as not found is pane-gone (FR-006).
     Off when config herdr_probe is false (FR-003)."""
     if not (config or {}).get("herdr_probe", True):
         return "no-idle-state", "herdr:off"
@@ -95,8 +97,9 @@ def _herdr_state(conn, config, ident, probe_state, now_ts):
         return "idle", None
     if got == "working":
         return "busy", None
-    listing = cache.get("agents") or []
-    if got is None and listing and not any(a.get("pane_id") == row["value"] for a in listing):
+    if got == "undetected":
+        return "idle", None
+    if got == "gone":
         return "pane-gone", None
     return "no-idle-state", f"herdr:{got or 'none'}"
 
@@ -166,6 +169,66 @@ def type_notice(entry, value, text, run=subprocess.run):
     return err
 
 
+def pick_entry(wake_cfg, kind, value, cache):
+    """The wake entry for binding kind=value. herdr does not list every agent pane, and
+    `agent prompt` fails for a pane it does not list. For such a pane the "<kind>-undetected"
+    entry is used, but only when the pane shows an agent input box; else None, because the
+    pane may hold a plain shell. Without a "<kind>-undetected" entry: wake_cfg[kind]."""
+    alt = wake_cfg.get(kind + "-undetected")
+    if alt and plugins.probe_status(kind, value, cache) == "undetected":
+        return alt if plugins.probe_input(kind, value) is not None else None
+    return wake_cfg[kind]
+
+
+# Tier of each typing transport. Tier 1 is the herdr pane; every other pane kind is tier 2.
+TIER = {"herdr-pane": 1}
+
+
+def ladder(wake_cfg, bindings):
+    """The typing transports of one agent in tier order: each (kind, value) whose kind has a wake
+    entry, herdr panes first, then the others in binding order."""
+    rungs = [(k, v) for k, v in bindings if wake_cfg.get(k)]
+    return sorted(rungs, key=lambda r: TIER.get(r[0], 2))      # sorted() keeps binding order
+
+
+def deliver(wake_cfg, rungs, text, cache, run=subprocess.run, *, draft_wait):
+    """Type `text` through the first rung that takes it. When a rung fails, or its pane shows no
+    agent input box, the next rung tries. A draft in an input box stops the ladder, because the
+    human types there. Returns (outcome, attempts). The outcome is pushed, draft-in-box,
+    no-agent-box (no rung showed an input box) or wake-failed. The attempts list holds
+    {tier, kind, value, result, reason} for each rung tried."""
+    attempts = []
+    for kind, value in rungs:
+        a = {"tier": TIER.get(kind, 2), "kind": kind, "value": value}
+        attempts.append(a)
+        entry = pick_entry(wake_cfg, kind, value, cache)
+        if entry is None:
+            a.update(result="no-agent-box", reason=kind.split("-")[0] + ":undetected")
+            continue
+        if draft_wait:
+            draft = plugins.probe_input(kind, value)
+            if draft:
+                # a rung that failed above stays unlogged and sets no backoff: the draft is a short
+                # wait, and the round after it logs the failure and backs off as usual
+                a.update(result="draft-in-box", reason=f"{len(draft)} chars")
+                return "draft-in-box", attempts
+        err = type_notice(entry, value, text, run)
+        if err:
+            a.update(result="failed", reason=err)
+            continue
+        a.update(result="pushed", reason=None)
+        return "pushed", attempts
+    if any(a["result"] == "failed" for a in attempts):
+        return "wake-failed", attempts
+    return "no-agent-box", attempts
+
+
+def log_attempts(root, attempts, **fields):
+    """Write one delivery-log line (stream "delivery") for each rung tried."""
+    for a in attempts:
+        turn_block.log_event(root, "delivery", **fields, **a)
+
+
 def _backoff_path(root, agent_id):
     if not turn_block.is_safe_name(agent_id):
         return None
@@ -214,7 +277,8 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
              now=time.time, nopush=None, probe_state=None):
     """One identity's wake step (the body of the wake_identities loop). Returns one outcome:
     pushed, nothing (no new mail to push), busy (turn busy: quiet wait), backoff-wait (a recent
-    wake failed), wake-failed, no-idle-state, no-wake-binding, unsafe-name.
+    wake failed), wake-failed, no-idle-state, no-wake-binding, no-agent-box, unsafe-name,
+    and from tiers 3 and 4 (last_resort): headless-started, human-notified, human-notice-failed.
     `backoff` is a dict kept by the caller; None keeps the record in
     <root>/postmaster/backoff/<agent_id>.json instead, so a new process still waits."""
     skip_logged = {} if skip_logged is None else skip_logged
@@ -252,6 +316,31 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
             extra = {"reason": why} if why else {}
             turn_block.log_event(root, "postmaster", outcome=reason, mail_id=newest, **extra, **log_f)
 
+    def rungs_of():
+        return ladder(wake_cfg, [(b["kind"], b["value"]) for b in conn.execute(
+            "SELECT kind, value FROM bindings WHERE session_id=? AND owner_type='identity' "
+            "AND owner_id=? ORDER BY created_at, rowid", (ident["session_id"], aid))])
+
+    def far(outcome):
+        # tiers 3 and 4: no pane took the notice. A failure inside last_resort must never
+        # break the wake: log it once per newest mail and keep the original outcome.
+        try:
+            got, tries = last_resort.run(conn, root, config, ident, rows, _notice(conn, ident, rows),
+                                         now(), run=run,
+                                         human_text=_notice(conn, ident, rows, with_env=True),
+                                         unbound=not rungs_of())
+        except Exception as exc:
+            skip("last-resort-error", f"{type(exc).__name__}: {exc}")
+            return outcome
+        if got is None:
+            return outcome
+        turn_block.log_event(root, "postmaster", outcome=got, after=outcome, mail_id=newest, **log_f)
+        log_attempts(root, tries, mail_id=newest, **log_f)
+        if got == "headless-started":
+            announced = done_ids | {r["id"] for r in rows}
+            _write_pushed(root, aid, pending_ids, [i for i in pending_ids if i in announced])
+        return got
+
     if not (turn_block.is_safe_name(ident["sname"]) and turn_block.is_safe_name(ident["name"])):
         skip("unsafe-name")
         return "unsafe-name"
@@ -265,40 +354,38 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
         state, why = _herdr_state(conn, config, ident, probe_state, now())
         if state in ("no-idle-state", "pane-gone"):
             skip(state, why)
-            return state
+            return far(state)
         if state != "idle":
             return "busy"
         source, tdoc = "herdr", {}
     except (OSError, ValueError, AttributeError):
         skip("no-idle-state")
-        return "no-idle-state"
+        return far("no-idle-state")
     if state != "busy":
         probe_state.get("streak", {}).pop(aid, None)       # no busy turn: drop its streak
     if state != "idle":
         if state != "busy" or not _busy_is_over(conn, config, ident, tdoc, tpath, now(), probe_state):
             return "busy"                  # busy: wait quietly for the turn to end
         _log_busy_end(root, skip_logged, aid, tdoc, log_f)
-    entry = None
-    for b in conn.execute(
-            "SELECT kind, value FROM bindings WHERE session_id=? AND owner_type='identity' "
-            "AND owner_id=? ORDER BY created_at, rowid", (ident["session_id"], aid)):
-        if wake_cfg.get(b["kind"]):
-            entry, kind, value = wake_cfg[b["kind"]], b["kind"], b["value"]
-            break
-    if entry is None:
+    rungs = rungs_of()
+    if not rungs:
         skip("no-wake-binding")
-        return "no-wake-binding"
+        return far("no-wake-binding")
     bo = backoff.get(aid) if backoff is not None else _backoff_load(root, aid)
     if bo and now() < bo["until"] and bo["newest"] == newest:
         return "backoff-wait"              # a recent wake failed: wait before typing again
-    if (config or {}).get("draft_wait", True):
-        draft = plugins.probe_input(kind, value)
-        if draft:                          # feature 006: the human is typing; the next round tries again
-            skip("draft-in-box", f"{len(draft)} chars")
-            return "draft-in-box"
+    cache = probe_state.setdefault("cache", {})
+    cache["now"] = now()
     text = _notice(conn, ident, rows, with_env=source == "herdr")
-    err = type_notice(entry, value, text, run)
-    if err:
+    outcome, attempts = deliver(wake_cfg, rungs, text, cache, run,
+                                draft_wait=(config or {}).get("draft_wait", True))
+    if outcome in ("no-agent-box", "draft-in-box"):  # a wait, not a failure: the next round tries again
+        skip(outcome, attempts[-1]["reason"])
+        return far(outcome) if outcome == "no-agent-box" else outcome
+    if outcome == "wake-failed":
+        failed = [a for a in attempts if a["result"] == "failed"]
+        err = "; ".join(a["reason"] for a in failed)
+        kind = failed[-1]["kind"]
         # a file record for an older mail is stale: start again at 30 s (the in-memory dict keeps its old rule)
         grow = bool(bo) and (backoff is not None or bo["newest"] == newest)
         delay = min(bo["delay"] * 2, BACKOFF_MAX) if grow else BACKOFF_START
@@ -315,15 +402,18 @@ def wake_one(conn, root, config, ident, run=subprocess.run, skip_logged=None, ba
         if key != prev_key:
             turn_block.log_event(root, "postmaster", outcome="wake-failed", reason=err,
                                  kind=kind, mail_id=newest, retry_in=delay, **log_f)
-        return "wake-failed"
+            log_attempts(root, attempts, mail_id=newest, **log_f)
+        return far("wake-failed")
+    kind = attempts[-1]["kind"]
     if backoff is not None:
         backoff.pop(aid, None)
     else:
         _backoff_clear(root, aid)
     announced = done_ids | {r["id"] for r in rows}       # status/answer ids stay un-announced
     _write_pushed(root, aid, pending_ids, [i for i in pending_ids if i in announced])
-    turn_block.log_event(root, "postmaster", outcome="pushed", kind=kind, source=source,
-                         mail_id=newest, count=len(rows), **log_f)
+    turn_block.log_event(root, "postmaster", outcome="pushed", kind=kind, tier=attempts[-1]["tier"],
+                         source=source, mail_id=newest, count=len(rows), **log_f)
+    log_attempts(root, attempts, mail_id=newest, **log_f)
     return "pushed"
 
 

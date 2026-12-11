@@ -101,7 +101,8 @@ Codex runs in a pane bound to identity `codex`, but its process has no `ROOKERY_
 
 ### Edge Cases
 
-- A person closed the pane in the binding, or a different agent now runs in it. Herdr reports no agent for the pane. The wake logs `pane-gone` and types nothing.
+- A person closed the pane in the binding. Herdr answers `pane_not_found`. The wake logs `pane-gone` and types nothing.
+- Herdr does not list the agent of a live pane. The wake uses the `herdr-pane-undetected` entry (`herdr pane run`), and only when the screen shows an agent input line. Else it logs `no-agent-box` and types nothing.
 - The pane holds a plain shell. `herdr agent prompt` fails. The back-off of feature 005 applies.
 - Herdr is not installed or its server is down. The probe gives no answer. The wake logs `no-idle-state` once per mail and types nothing.
 - The watcher and an event wake run at the same moment for the same agent. The per-agent lock of feature 005 lets one run. The other logs `wake-busy`.
@@ -117,7 +118,7 @@ Codex runs in a pane bound to identity `codex`, but its process has no `ROOKERY_
 - **FR-003**: The herdr fallback MUST be on by default and MUST obey the existing config key `herdr_probe` (false turns it off).
 - **FR-004**: A wake that used the fallback MUST log `source: herdr` with its outcome.
 - **FR-005**: A notice typed after the fallback MUST give the full command with `ROOKERY_SESSION` and `ROOKERY_NODE`. The 400-character cap and the safe-name filter of feature 005 still apply.
-- **FR-006**: The fallback MUST NOT type into a pane where herdr reports no agent. It logs `pane-gone`.
+- **FR-006**: The fallback MUST NOT type into a pane that herdr reports as not found (`pane_not_found`). It logs `pane-gone`. For a live pane that herdr does not list as an agent, the wake MUST type only when the screen shows an agent input line, else it logs `no-agent-box`.
 - **FR-007**: The session sweep of feature 005 is the session watcher. This feature MUST NOT add a second watcher process or a service for the whole machine.
 - **FR-008**: While it waits between wake rounds, the watcher MUST read the state of its session at least every 5 seconds. When the state is not `open`, it MUST log `sweep-end` and exit. This read is one row of the database and calls no model. The wake round interval stays as in feature 005.
 - **FR-009**: The same 5-second check MUST also stop the watcher in the other cases of feature 005: a replaced database file (`sweep-end`, reason `db-replaced`) and a deleted project root (no log, so that Rookery does not make the folder again).

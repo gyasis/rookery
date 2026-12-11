@@ -38,7 +38,8 @@ PROBE_TTL = 5.0     # seconds: one `herdr agent list` serves every identity of a
 
 
 def _probe(pane: str, cache: dict | None = None) -> str | None:
-    """herdr's agent_status for one pane, or None. `cache` is a dict the caller keeps
+    """herdr's agent_status for one pane. For a pane herdr does not list: "undetected" or "gone"
+    (see _presence), else None. `cache` is a dict the caller keeps
     ({"now": ts} is set by the caller); the listing in it is reused for PROBE_TTL seconds.
     Uses the bridge, so a disabled or absent herdr (enabled() false) gives None and no call."""
     if not H.enabled():
@@ -52,7 +53,28 @@ def _probe(pane: str, cache: dict | None = None) -> str | None:
     for a in cache["agents"]:
         if a.get("pane_id") == pane:
             return a.get("agent_status")
-    return None
+    return _presence(pane, cache)
+
+
+def _presence(pane: str, cache: dict) -> str | None:
+    """For a pane herdr does not list as an agent: "undetected" when the pane exists, "gone" when
+    herdr answers pane_not_found, None when herdr gives no clear answer. Cached for PROBE_TTL."""
+    seen = cache.setdefault("panes", {})
+    ts = cache.get("now", time.time())
+    hit = seen.get(pane)
+    if hit and 0 <= ts - hit[0] < PROBE_TTL:
+        return hit[1]
+    r = H._run_raw(["pane", "get", pane], timeout=2)
+    if r is None:
+        got = None
+    elif r.returncode == 0:
+        got = "undetected"
+    elif "pane_not_found" in (r.stdout or "") + (r.stderr or ""):
+        got = "gone"
+    else:
+        got = None
+    seen[pane] = (ts, got)
+    return got
 
 
 # Feature 006: the input line of each agent kind, as herdr names the kind. The LAST match on the
@@ -92,22 +114,28 @@ def _undimmed(text: str) -> str:
 
 def _input(pane: str) -> str | None:
     """The text in the input box of the agent in `pane`: "" when empty, None when unknown
-    (herdr off, a kind with no INPUT_LINES entry, or no input line on the screen)."""
+    (herdr off, a kind with no INPUT_LINES entry, or no input line on the screen). For a pane
+    whose agent herdr does not know, the input line of any kind in INPUT_LINES counts."""
     if not H.enabled():
         return None
     doc = H._run_json(["agent", "get", pane], timeout=2)
     kind = (((doc or {}).get("result") or {}).get("agent") or {}).get("agent")
-    pattern = INPUT_LINES.get(kind)
-    if pattern is None:
+    if kind:
+        patterns = [INPUT_LINES[kind]] if kind in INPUT_LINES else []
+    else:                       # herdr does not know the agent: accept the input line of any kind
+        patterns = list(INPUT_LINES.values())
+    if not patterns:
         return None
     screen = H._run(["pane", "read", pane, "--source", "visible", "--format", "ansi"], timeout=2)
     if screen is None:
         return None
     found = None
     for line in _undimmed(screen).splitlines():
-        m = pattern.match(line)
-        if m:
-            found = m.group(1).strip()
+        for pattern in patterns:
+            m = pattern.match(line)
+            if m:
+                found = m.group(1).strip()
+                break
     return found
 
 

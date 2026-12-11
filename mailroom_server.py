@@ -31,6 +31,7 @@ import mailroom_handshake
 import mailroom_bootstrap
 import mail_gate  # the one door for mail from a local sender
 import rookery_identity
+import address_book
 
 # Set from CLI in main(). PUBLIC_URL is what goes in the Agent Card (how peers
 # reach us); DEFAULT_NODE routes A2A messages with no explicit recipient.
@@ -188,6 +189,17 @@ def token_principal(conn, principal):
         return None
     identity = rookery_identity.get_identity(conn, name, session["session_id"])
     return (session, identity) if identity else None
+
+
+def _seen_remote(conn, principal, node):
+    """Set last_seen of the token identity when it reads its own inbox. A failure only logs:
+    the inbox read goes on."""
+    try:
+        tp = token_principal(conn, principal)
+        if tp and tp[1]["name"] == node:
+            address_book.touch(conn, tp[1]["agent_id"])
+    except Exception as exc:
+        print(f"[mailroom] last-seen write failed: {exc!r}", flush=True)
 
 
 def _send_error(res):
@@ -434,7 +446,8 @@ class Handler(BaseHTTPRequestHandler):
             or u.path.startswith("/join/")
             or u.path == "/approve"
         )
-        if not path_public and pol.authenticate(self.headers) is None:
+        principal = None if path_public else pol.authenticate(self.headers)
+        if not path_public and principal is None:
             return self._reply({"error": "unauthorized"}, 401)
         q = parse_qs(u.query)
         c = R.connect()
@@ -443,6 +456,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ("/.well-known/agent-card.json", "/.well-known/agent.json"):
             return self._reply(agent_card(c))
         if u.path == "/inbox":
+            _seen_remote(c, principal, q["node"][0])
             return self._reply(
                 {"messages": mail_gate.unread_by_name(c, q["node"][0], with_body=True)}
             )

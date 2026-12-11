@@ -103,6 +103,7 @@ class UpLaunch(unittest.TestCase):
         self.assertEqual(env["ROOKERY_PROJECT_ROOT"], self.repo)
         self.assertEqual(sorted(json.loads(env["ROOKERY_PORTS"])), ["api", "web"])
         self.assertEqual(env["ROOKERY_DB"], self.db)
+        self.assertEqual(env["ROOKERY_HARNESS"], "claude")
         for k in ("ROOKERY_ROOT", "ROOKERY_PROJECT_ROOT", "ROOKERY_DB"):
             self.assertTrue(os.path.isabs(env[k]))
         ws = a["workspace"]

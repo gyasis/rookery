@@ -71,7 +71,9 @@ def load_config(persist=True) -> dict:
     """Return ~/.rookery/config.json as a dict. If the file does not exist, copy
     rookery_config.default.json there first (creating ~/.rookery); with
     persist=False return the packaged default instead and write nothing. HOME is
-    read at call time. Raises ValueError (with the path) if the file is not valid JSON."""
+    read at call time. Raises ValueError (with the path) if the file is not valid JSON.
+    A user "wake" table gains, in the returned dict only, each wake entry of the packaged
+    default that it lacks (such as herdr-pane-undetected). The file stays unchanged."""
     path = _config_path()
     if os.path.exists(path):
         with open(path) as fh:
@@ -85,9 +87,13 @@ def load_config(persist=True) -> dict:
                 fh.write(text)
             os.replace(tmp, path)
     try:
-        return json.loads(text)
+        config = json.loads(text)
     except ValueError as exc:
         raise ValueError(f"Config file {path} is not valid JSON: {exc}") from exc
+    if isinstance(config, dict) and isinstance(config.get("wake"), dict):
+        default_wake = json.loads(_read_default_config()).get("wake") or {}
+        config["wake"] = dict(default_wake, **config["wake"])
+    return config
 
 
 # --- helpers ---------------------------------------------------------------
