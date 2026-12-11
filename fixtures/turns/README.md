@@ -17,6 +17,7 @@ The tests use session `alpha` with the identities `me` and `law-counsel`.
 | `only-example-block.txt` | one `rookery` block in the middle of the message | that block is the last block: 1 row | rewritten |
 | `unclosed-fence.txt` | a `rookery` fence that never closes | no block (an unclosed fence is not a block): no mail | unchanged |
 | `backticks-in-say.txt` | a valid block whose `say` holds backticks | valid, other kind: 1 row | rewritten |
+| `say-long.txt` | a valid block whose `say` has 1,201 chars | the full `say` goes to a file in the task folder, listed under `read`: 1 row | rewritten |
 | `malformed-json.txt` | block body is not valid JSON | malformed: 1 row quarantined `malformed` + 1 bounce | unchanged |
 | `malformed-missing-to.txt` | no `to` field | malformed: 1 row quarantined `malformed` + 1 bounce | unchanged |
 | `malformed-kind-veto.txt` | `kind: veto` | malformed: 1 row quarantined `malformed` + 1 bounce | unchanged |
@@ -24,7 +25,6 @@ The tests use session `alpha` with the identities `me` and `law-counsel`.
 | `malformed-unknown-field.txt` | a field that is not in the schema | malformed: 1 row quarantined `malformed` + 1 bounce | unchanged |
 | `malformed-status.txt` | a `status` value that is not `done` or `in-progress` | malformed: 1 row quarantined `malformed` + 1 bounce | unchanged |
 | `malformed-oversize.txt` | a block of more than 4,096 bytes | malformed: 1 row quarantined `malformed` + 1 bounce | unchanged |
-| `malformed-say-long.txt` | a `say` of 1,201 chars | malformed: 1 row quarantined `malformed` + 1 bounce | unchanged |
 | `malformed-read-multiline.txt` | a `read` entry with a line break | malformed: 1 row quarantined `malformed` + 1 bounce | unchanged |
 | `malformed-read-long.txt` | a `read` entry of 257 chars | malformed: 1 row quarantined `malformed` + 1 bounce | unchanged |
 | `malformed-read-outside.txt` | a `read` path outside the Rookery root | malformed: 1 row quarantined `malformed` + 1 bounce | unchanged |

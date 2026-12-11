@@ -9,11 +9,9 @@ Every hook exits 0 and prints nothing to stdout in this module's current scope
 import datetime
 import json
 import os
-import re
 import secrets
 import sqlite3
 import sys
-import time
 import unicodedata
 
 
@@ -184,6 +182,10 @@ def _keep_ended(turn_block, root, session, identity, text):
     if isinstance(text, str):
         raw = turn_block.find_last_block(text)
         if raw is not None:
+            try:
+                raw, _sp = turn_block.spill_block(raw, root)
+            except OSError:            # when Rookery cannot write the spill file, the block stays as it is
+                pass
             block, _note = turn_block.validate(raw, root)
             ctx = {"root": root, "session": session, "identity": identity}
             kept = turn_block._put_back(ctx, block, raw, failed=True)
@@ -262,13 +264,19 @@ def _keep_unresolved(turn_block, root, session, text, outcome="no-identity",
     sid = session["session_id"] if session else None
     find = getattr(turn_block, "find_last_block", None)
     validate = getattr(turn_block, "validate", None)
-    block = None
+    block, _sp = None, None
     if find is not None and validate is not None:
         raw = find(text)
         if raw is not None:
+            try:
+                raw, _sp = turn_block.spill_block(raw, root)
+            except OSError:            # when Rookery cannot write the spill file, the block stays as it is
+                pass
             block, _note = validate(raw, root)
     if block is not None and not turn_block.is_safe_name(block.get("task")):
         block = None                        # unsafe task would escape unresolved/
+    if block is None:
+        turn_block.drop_spill(_sp)          # nothing kept: nothing may point at the file
     if block is not None:
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         path = os.path.join(root, "unresolved", f"{block['task']}-{stamp}.json")
@@ -600,6 +608,10 @@ def _turn_keep_busy(root, text):
         raw = turn_block.find_last_block(text)
         if raw is None:
             return False
+        try:
+            raw, _sp = turn_block.spill_block(raw, root)
+        except OSError:            # when Rookery cannot write the spill file, the block stays as it is
+            pass
         block, _note = turn_block.validate(raw, root)
         conn = turn_block.open_db()
         try:
@@ -710,51 +722,6 @@ def _dispatch_cli(args, root, adapter, run, on_busy, create=True):
         raise
 
 
-_SAFE_DIR = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}")
-
-# validate() counts the block limit in UTF-8 bytes, and _spill cuts by characters. The head stays
-# under this byte budget, so a multibyte say cannot push the block over MAX_BLOCK_BYTES.
-# The rest of the 4096 bytes holds the tail, the field names and the read list.
-_SPILL_HEAD_BYTES = 3400
-
-
-def _spill(say, task, root, limit):
-    """For a say longer than `limit`: (short say, path of the full-text file). The file
-    goes in <root>/<task>/, or in <root>/mail/ for a task name that is not a safe folder
-    name. This function does not write it. The short say is the start of the text, cut at a space,
-    and a line that names the file. A say within the limit gives (say, None)."""
-    if len(say) <= limit:
-        return say, None
-    folder = task if _SAFE_DIR.fullmatch(task or "") else "mail"
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    path = os.path.join(root, folder, f"say-{stamp}-{os.getpid()}.md")
-    tail = f"\n\n[Message cut. The full text is in {path}]"
-    room = max(0, limit - len(tail))
-    head = say[:room]
-    cut = head.rfind(" ")
-    if cut > room // 2:
-        head = head[:cut]
-    head = head.rstrip()
-    budget = _SPILL_HEAD_BYTES - len(tail.encode("utf-8"))
-    if len(head.encode("utf-8")) > budget:
-        head = head.encode("utf-8")[:budget].decode("utf-8", "ignore").rstrip()
-    return head + tail, path
-
-
-def _drop_spill(path):
-    """Remove a spill file whose mail Rookery did not store. Remove its folder too when
-    the folder is now empty. It ignores errors."""
-    if path:
-        try:
-            os.remove(path)
-        except OSError:
-            return
-        try:
-            os.rmdir(os.path.dirname(path))
-        except OSError:
-            pass
-
-
 def send(args):
     """`rookery send TO SAY [--task T] [--kind K] ...` builds one block and sends it
     through the same dispatch_block() gate as the Stop hook and `rookery turn`, adapter
@@ -768,7 +735,7 @@ def send(args):
         import rookery_identity
 
         root = turn_block.project_root(args.project or os.path.basename(os.getcwd()))
-        say, spill_path = _spill(args.say, args.task, root, turn_block.MAX_SAY_CHARS)
+        say, spill_path = turn_block.spill_say(args.say, args.task, root)
         block = {"to": args.to, "task": args.task, "kind": args.kind, "say": say,
                  "status": args.status}
         if args.thread:
@@ -783,11 +750,7 @@ def send(args):
         if _no_session_possible(turn_block, rookery_identity):
             _turn_exit(args, 3, "no-session", "no session", human=_NO_SESSION_MSG)
         if spill_path:
-            os.makedirs(os.path.dirname(spill_path), exist_ok=True)
-            tmp = f"{spill_path}.tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                fh.write(args.say if args.say.endswith("\n") else args.say + "\n")
-            os.replace(tmp, spill_path)
+            turn_block.write_spill(spill_path, args.say)
         try:
             res = _dispatch_cli(
                 args, root, "send",
@@ -795,10 +758,10 @@ def send(args):
                 lambda: "The database is busy. Rookery sent nothing. Run rookery send again.",
                 create=False)    # sending never registers a new sender (rk did)
         except BaseException:
-            _drop_spill(spill_path)   # these exits (no session, busy, bad identity) store no mail
+            turn_block.drop_spill(spill_path)   # these exits (no session, busy, bad identity) store no mail
             raise
         if spill_path and res.get("msg_id") is None:
-            _drop_spill(spill_path)   # an outcome with no msg_id stored nothing (e.g. db-busy)
+            turn_block.drop_spill(spill_path)   # an outcome with no msg_id stored nothing (e.g. db-busy)
         outcome, reason, msg_id = res.get("outcome"), res.get("reason"), res.get("msg_id")
         if outcome == "sent":
             _turn_exit(args, 0, outcome, None, msg_id, human=f"sent #{msg_id} to {args.to}")

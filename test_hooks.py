@@ -548,6 +548,55 @@ class InboxTests(Base):
         self.assertEqual(self.snapshot(), before)
 
 
+class KeepLongBlock(Base):
+    """An agent-written block with a say over 1,200 chars, kept (not dispatched): the keep paths
+    (db-busy, ended session, unresolved identity) must spill it, not truncate it."""
+
+    def _text(self, say):
+        block = {"to": "law-counsel", "task": "TASK-12", "kind": "ask", "say": say,
+                 "status": "done"}
+        return "Done.\n\n```rookery\n" + json.dumps(block) + "\n```\n"
+
+    def _check_kept(self, kept_file, say):
+        with open(kept_file, encoding="utf-8") as fh:
+            block = json.load(fh)
+        self.assertLessEqual(len(block["say"]), 1200)
+        path = block["read"][-1]
+        self.assertIn(path, block["say"])
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), say + "\n")
+
+    def test_turn_keep_busy_spills_a_long_block(self):
+        import cli_hook
+        say = " ".join(f"w{i}" for i in range(600))
+        with mock.patch.dict(os.environ, {"ROOKERY_SESSION": "alpha",
+                                          "ROOKERY_NODE": self.me["agent_id"]}):
+            self.assertTrue(cli_hook._turn_keep_busy(self.root, self._text(say)))
+        ws = os.path.join(self.root, "agents", "alpha", "me", "outbox")
+        (name,) = os.listdir(ws)
+        self._check_kept(os.path.join(ws, name), say)
+
+    def test_keep_ended_spills_a_long_block(self):
+        import cli_hook
+        say = " ".join(f"x{i}" for i in range(600))
+        sess = {"session_id": self.alpha["session_id"], "name": "alpha"}
+        with mock.patch.dict(os.environ, {"ROOKERY_SESSION": "alpha",
+                                          "ROOKERY_NODE": self.me["agent_id"]}):
+            cli_hook._keep_ended(TB, self.root, sess, self.me, self._text(say))
+        ws = os.path.join(self.root, "agents", "alpha", "me", "outbox", "failed")
+        (name,) = os.listdir(ws)
+        self._check_kept(os.path.join(ws, name), say)
+
+    def test_keep_unresolved_spills_a_long_block(self):
+        import cli_hook
+        say = " ".join(f"y{i}" for i in range(600))
+        sess = {"session_id": self.alpha["session_id"], "name": "alpha"}
+        cli_hook._keep_unresolved(TB, self.root, sess, self._text(say))
+        d = os.path.join(self.root, "unresolved")
+        (name,) = os.listdir(d)
+        self._check_kept(os.path.join(d, name), say)
+
+
 if __name__ == "__main__":
     unittest.main()
 

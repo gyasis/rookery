@@ -45,6 +45,7 @@ FIXTURE_TABLE = {
     "backticks-in-say.txt": (OK, 1),
     "handoff-in-progress.txt": ("handoff-pending", 0),
     "handoff-done.txt": (OK, 1),
+    "say-long.txt": (OK, 1),
 }
 MALFORMED = {   # fixture -> text the first-failed-rule note must contain
     "malformed-json.txt": "JSON",
@@ -54,7 +55,6 @@ MALFORMED = {   # fixture -> text the first-failed-rule note must contain
     "malformed-unknown-field.txt": "field",
     "malformed-status.txt": "status",
     "malformed-oversize.txt": "4,096",
-    "malformed-say-long.txt": "say",
     "malformed-read-multiline.txt": "read",
     "malformed-read-long.txt": "read",
     "malformed-read-outside.txt": "read",
@@ -588,6 +588,63 @@ class StopHookPart2(Base):
         self.assertEqual(ids_after, ids_before)
 
 
+class SpillAgentSay(Base):
+    """An agent-written block (Stop hook, rookery turn) with a say over 1,200 characters:
+    the full say goes to a file, the mail keeps the start and lists the file under read."""
+
+    def block_text(self, say, **extra):
+        block = dict({"to": "law-counsel", "task": "TASK-12", "kind": "ask", "say": say,
+                      "status": "done"}, **extra)
+        return "Done.\n\n```rookery\n" + json.dumps(block, ensure_ascii=False) + "\n```\n"
+
+    def sent_body(self, res):
+        self.assertEqual(res["outcome"], "sent", res)
+        (row,) = self.rows()
+        return json.loads(row["body"])
+
+    def test_stop_and_turn_spill_a_long_say(self):
+        say = " ".join(f"w{i}" for i in range(600))
+        for adapter in ("stop", "turn"):
+            with self.subTest(adapter=adapter):
+                self.conn.execute("DELETE FROM inbox")
+                self.conn.commit()
+                body = self.sent_body(dispatch(self.conn, self.block_text(say, read=["a.md"]),
+                                               dict(self.ctx, adapter=adapter)))
+                self.assertLessEqual(len(body["say"]), TB.MAX_SAY_CHARS)
+                self.assertEqual(body["read"][0], "a.md")
+                path = body["read"][1]
+                self.assertIn(path, body["say"])
+                self.assertEqual(os.path.dirname(path), os.path.join(self.root, "TASK-12"))
+                self.assertTrue(say.startswith(body["say"].split("\n\n[Message cut.")[0]))
+                with open(path, encoding="utf-8") as fh:
+                    self.assertEqual(fh.read(), say + "\n")
+
+    def test_multibyte_say_fits_the_block_limit(self):
+        body = self.sent_body(dispatch(self.conn, self.block_text("é" * 3000), self.ctx))
+        raw = json.dumps(body, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+        self.assertLessEqual(len(raw.encode("utf-8")), TB.MAX_BLOCK_BYTES)
+
+    def test_long_say_in_an_otherwise_bad_block_is_refused_and_writes_nothing(self):
+        res = dispatch(self.conn, self.block_text("x " * 1000, kind="chat"), self.ctx)
+        self.assertEqual(res["outcome"], "quarantined")
+        orig, _bounce = self.split()
+        self.assertIn("kind", orig["note"])
+        self.assertFalse(os.path.exists(os.path.join(self.root, "TASK-12")))
+
+    def test_handoff_in_progress_keeps_the_file_its_handoff_names(self):
+        res = dispatch(self.conn, self.block_text("y " * 1000, kind="handoff",
+                                                  status="in-progress"), self.ctx)
+        self.assertEqual(res["outcome"], "handoff-pending")
+        (path,) = glob.glob(os.path.join(self.root, "TASK-12", "say-*.md"))
+        handoffs = glob.glob(os.path.join(self.root, "agents", "**", "HANDOFF.md"), recursive=True)
+        self.assertTrue(any(path in open(h, encoding="utf-8").read() for h in handoffs), handoffs)
+
+    def test_outbox_adapter_does_not_spill(self):
+        res = dispatch(self.conn, self.block_text("z " * 1000), dict(self.ctx, adapter="outbox"))
+        self.assertEqual(res["outcome"], "quarantined")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "TASK-12")))
+
+
 class ValidateEdgeCases(unittest.TestCase):
     """Direct validate() checks: surrogates, control chars, rule order, kinds."""
 
@@ -931,7 +988,7 @@ class HandoffFile(Base):
         known = "---\ntype: Handoff\ntask: TASK-12\n---\nknown content\n"
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(known)
-        for name in ("malformed-json.txt", "malformed-status.txt", "malformed-say-long.txt"):
+        for name in ("malformed-json.txt", "malformed-status.txt", "malformed-oversize.txt"):
             self.run_fixture(name)
         with open(p, encoding="utf-8") as fh:
             self.assertEqual(fh.read(), known)
@@ -1101,11 +1158,16 @@ class TurnCommand(Base):
         shutil.rmtree(self.root, ignore_errors=True)
         os.makedirs(self.root)
 
+    SPILL_NAME = re.compile(r"say-\d{8}-\d{6}-\d+-[0-9a-f]{4}\.md")
+
     def norm_rows(self):
         out = []
         for r in self.rows():
-            out.append({k: v for k, v in r.items()
-                        if k != "id" and not k.endswith(("_at", "_ts")) and k not in ("created", "ts")})
+            row = {k: v for k, v in r.items()
+                   if k != "id" and not k.endswith(("_at", "_ts")) and k not in ("created", "ts")}
+            if isinstance(row.get("body"), str):     # a spill file name carries a time and a pid
+                row["body"] = self.SPILL_NAME.sub("say-N.md", row["body"])
+            out.append(row)
         return out
 
     def handoffs(self):
@@ -1114,7 +1176,8 @@ class TurnCommand(Base):
             for f in fs:
                 if f == "HANDOFF.md":
                     with open(os.path.join(d, f), encoding="utf-8") as fh:
-                        lines = [ln for ln in fh.read().split("\n") if not ln.startswith("updated:")]
+                        lines = [self.SPILL_NAME.sub("say-N.md", ln)
+                                 for ln in fh.read().split("\n") if not ln.startswith("updated:")]
                     found[os.path.relpath(os.path.join(d, f), self.root)] = "\n".join(lines)
         return found
 

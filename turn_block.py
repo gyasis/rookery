@@ -560,6 +560,94 @@ def _top_level_failure(ctx, exc, block=None, raw=None):
     return {"outcome": "send-failed", "msg_id": None, "reason": reason}
 
 
+# --- Long say spill -----------------------------------------------------------
+# A say over MAX_SAY_CHARS goes in full to a file in the project folder. The mail keeps the
+# start of the text and a line that names the file, and lists the file under "read".
+_SPILL_DIR = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}")
+
+# validate() counts the block limit in UTF-8 bytes, and spill_say cuts by characters. The head
+# stays under this byte budget, so a multibyte say cannot push the block over MAX_BLOCK_BYTES.
+# The rest of the 4096 bytes holds the tail, the field names and the read list.
+SPILL_HEAD_BYTES = 3400
+
+
+def spill_say(say, task, root, limit=None):
+    """For a say longer than `limit` (default MAX_SAY_CHARS): (short say, path of the
+    full-text file). The file goes in <root>/<task>/, or in <root>/mail/ for a task name
+    that is not a safe folder name. This function does not write it. The short say is the
+    start of the text, cut at a space, and a line that names the file. A say within the
+    limit gives (say, None)."""
+    limit = MAX_SAY_CHARS if limit is None else limit
+    if len(say) <= limit:
+        return say, None
+    folder = task if isinstance(task, str) and _SPILL_DIR.fullmatch(task) else "mail"
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    path = os.path.join(root, folder, f"say-{stamp}-{os.getpid()}-{secrets.token_hex(2)}.md")
+    tail = f"\n\n[Message cut. The full text is in {path}]"
+    room = max(0, limit - len(tail))
+    head = say[:room]
+    cut = head.rfind(" ")
+    if cut > room // 2:
+        head = head[:cut]
+    head = head.rstrip()
+    budget = SPILL_HEAD_BYTES - len(tail.encode("utf-8"))
+    if len(head.encode("utf-8")) > budget:
+        head = head.encode("utf-8")[:budget].decode("utf-8", "ignore").rstrip()
+    return head + tail, path
+
+
+def write_spill(path, text):
+    """Write the full say to `path` (atomic), with one final newline."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text if text.endswith("\n") else text + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def drop_spill(path):
+    """Remove a spill file whose mail Rookery did not store. Remove its folder too when
+    the folder is now empty. It ignores errors."""
+    if path:
+        try:
+            os.remove(path)
+        except OSError:
+            return
+        try:
+            os.rmdir(os.path.dirname(path))
+        except OSError:
+            pass
+
+
+def spill_block(raw, root):
+    """For a block whose say is over MAX_SAY_CHARS: write the full say to a file and
+    return (new raw, file path). The new raw has the short say and the file under "read".
+    Any other block gives (raw, None). So does a block that still fails validate() after
+    the cut: validate() then refuses it with its own note."""
+    try:
+        obj = json.loads(raw, parse_constant=_reject_constant, object_pairs_hook=_no_dupes)
+    except (ValueError, TypeError, RecursionError):
+        return raw, None
+    if not isinstance(obj, dict) or not isinstance(obj.get("say"), str):
+        return raw, None
+    read = obj.get("read", [])
+    if len(obj["say"]) <= MAX_SAY_CHARS or not isinstance(read, list):
+        return raw, None
+    short, path = spill_say(obj["say"], obj.get("task"), root)
+    new_raw = json.dumps(dict(obj, say=short, read=read + [path]), ensure_ascii=False)
+    if validate(new_raw, root)[1] is not None:
+        return raw, None
+    write_spill(path, obj["say"])
+    return new_raw, path
+
+
 def dispatch_text(conn, text, ctx):
     """Find the last rookery block in text and dispatch it. Returns
     {"outcome", "msg_id", "reason"}; no block -> `no-block` (logged once).
@@ -590,6 +678,8 @@ def _dispatch_block(conn, raw, ctx):
     import mail_gate    # local: mail_gate imports this module
     root, adapter = ctx["root"], ctx.get("adapter")
     keep = adapter in ("stop", "turn")   # the outbox adapter never puts a block back (D3)
+    if keep:     # an agent wrote this block: a long say goes to a file, not to a bounce
+        raw, _path = spill_block(raw, root)
     block, note = validate(raw, root)
 
     if os.environ.get("ROOKERY_URL"):
@@ -633,6 +723,7 @@ def _dispatch_block(conn, raw, ctx):
             # Stores no row (spec 001), so it is checked here, not through submit's pre_store.
             # A recipient problem still quarantines first, as before.
             if mail_gate._find_recipient(conn, sid, sender["agent_id"], to)[1] is None:
+                # the spill file stays: the HANDOFF.md just written lists it under read
                 return done(block, "handoff-pending",
                             reason="handoff is still in-progress; nothing sent")
         res = mail_gate.submit(conn, path="block", principal=(ctx["session"], sender),

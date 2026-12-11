@@ -38,7 +38,7 @@ Fields you must set:
 - `to`: the name of the agent that gets the block.
 - `task`: the task ID. Use letters, digits, `.`, `_` and `-` only. Use 1 to 64 characters.
 - `kind`: one of `ask`, `answer`, `decline`, `handoff`, `status`, `recruit`.
-- `say`: your message. Use 1 to 1,200 characters.
+- `say`: your message. Keep it to 1,200 characters. Rookery moves a longer message to a file and lists the file under `read`.
 - `status`: `done` or `in-progress`.
 
 Fields you can set:
