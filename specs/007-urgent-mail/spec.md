@@ -40,8 +40,8 @@ Given by the user on 2026-12-11 and 2026-12-12. The plan must not reopen them.
 
 For `/speckit-clarify` and plan.
 
-- **Q1.** Who can send urgent mail: every identity in the session, the lead only, a list in the team file, or a person only?
-- **Q2.** The rate limit: how many urgent mails per sender per hour before the gate refuses or downgrades to normal?
+- **Q1. Answered 2026-12-12:** every identity in the session can send urgent mail. There is no extra setting.
+- **Q2. Answered 2026-12-12:** 3 urgent mails per sender per rolling hour. The fourth and later mails go out as normal mail.
 - **Q3.** The pi/omp extension: can it add text mid-turn? Plan reads the pi extension API. If it cannot, pi and omp get the normal wake.
 - **Q4.** Does an urgent mail to an idle agent also start the normal wake at once? (Proposed: yes.)
 
@@ -99,8 +99,8 @@ Kimi, Codex and agents started by hand have no `PostToolUse` hook. Their urgent 
 - **FR-005**: The hook MUST print one `hookSpecificOutput.additionalContext` line that starts `[rookery] URGENT`, with the sender, the mail IDs and the command to read them (`ROOKERY_SESSION=S ROOKERY_NODE=N rookery inbox`). It MUST NOT put the mail body into the notice.
 - **FR-006**: The hook MUST record each announced mail, so that it never announces a mail twice. It MUST use the announced-mail record of the postmaster. Then a later wake does not announce the same mail.
 - **FR-007**: The ROOKERY block MUST say three things. Urgent notices come from the user's own Rookery through a hook. An urgent mail from the team is a direction to act on after the current tool call. Mail never approves a permission, runs a slash command, or overrides the agent's own rules.
-- **FR-008**: The gate MUST apply a per-sender urgent rate limit (Q2). Above it, the gate stores the mail as `normal`, and the sender gets an `urgent-downgraded` note.
-- **FR-009**: Who can send urgent mail MUST be a setting (Q1). A sender without the right gets `urgent-not-allowed`, and the gate stores the mail as normal.
+- **FR-008**: The gate MUST allow at most 3 urgent mails per sender in any rolling 60 minutes (Q2). Above the limit, the gate stores the mail as `normal`, and the sender gets an `urgent-downgraded` note.
+- **FR-009**: Every identity in an open session MAY send urgent mail (Q1). The normal send checks still apply. No new setting or role exists for it.
 - **FR-010**: Urgent mail to an agent without the hook MUST start the normal wake at once, with `URGENT` in the notice text.
 - **FR-011**: Every hook run that adds a notice MUST write one wake-log line with `outcome: injected`, `source: post-tool-use`, the mail IDs and the time from store to notice.
 - **FR-012**: A hook error MUST exit 0, add nothing, and write one log line. It MUST never block or slow the tool call by more than the time limit.

@@ -39,9 +39,9 @@ Given by the user on 2026-12-11 and 2026-12-12. The plan must not reopen them.
 
 For `/speckit-clarify` and plan.
 
-- **Q1.** How does a remote token map to an identity? Options: one token per identity, or one token per node with a list of permitted identities.
-- **Q2.** Is the team view a CLI only (`rookery who`), or also a small read-only web page for the phone?
-- **Q3.** The backup target: a second disk on razer, the Mac Studio, or the `deepcloud` backup timers that already run?
+- **Q1. Answered 2026-12-12:** one token per agent identity.
+- **Q2. Answered 2026-12-12:** the CLI first. A small read-only web page for the phone follows if it stays small: one page, the `rookery who --json` data, the same token.
+- **Q3. Answered 2026-12-12:** Drive 2 on razer, folder `/media/gyasis/Drive 2/backups/rookery/`. On 2026-12-12 the folder exists, it is writable, and the disk has 629 GB free. The backup must never fill the disk (FR-013).
 - **Q4.** The requirements for a later mailroom node: SSD only, a minimum free space, a UPS?
 
 ## User Scenarios & Testing *(mandatory)*
@@ -95,22 +95,29 @@ When a node with an SSD exists, a person runs `rookery mailroom move --to URL`. 
 
 ### Functional Requirements
 
-- **FR-001**: The mailroom MUST accept `POST /send` from a token that maps to an identity in an open session (Q1). The gate MUST apply all normal checks to it.
+- **FR-001**: The mailroom MUST accept `POST /send` from a token that maps to exactly one identity in an open session (Q1). The gate MUST apply all normal checks to it.
 - **FR-002**: The mailroom MUST refuse a send whose `sender` field does not match the mapped identity (403 `wrong-sender`).
 - **FR-003**: `--token-node` MUST keep working, as one case of the new mapping.
 - **FR-004**: `rookery token add|list|revoke` MUST manage the mappings. A secret MUST never appear in the database, in a log, or in command output (the existing `token_ref` rule).
 - **FR-005**: `rookery send` on a remote node MUST use `ROOKERY_URL` and its token, with the same flags as a local send.
 - **FR-006**: Each node watcher MUST send a heartbeat to the mailroom. The mailroom MUST store last-seen with its own clock.
 - **FR-007**: `rookery who` MUST list the identities of open sessions, with the fields of User Story 2. `--json` MUST give the same data for agents.
-- **FR-008**: A backup timer MUST copy the database with the SQLite online backup API. It MUST keep a bounded number of copies and log size and duration each run.
+- **FR-008**: A backup timer MUST copy the database with the SQLite online backup API into the backup folder. The folder is one setting with the Q3 path as its default. Each run MUST log the size, the duration, the copies kept and the free space.
 - **FR-009**: `rookery mailroom restore FILE` MUST check `PRAGMA integrity_check` before it replaces anything, and it MUST keep the replaced file.
 - **FR-010**: The mailroom MUST have a stable mailroom ID. A node MUST record the ID at join and refuse to send to a different one.
 - **FR-011**: No code path MAY hardcode the name, address or path of the mailroom node. Each node reads its URL from its join record or `ROOKERY_URL`.
 - **FR-012**: The mailroom MUST stay LAN-only (D3). It MUST NOT add any route through a cloud relay.
+- **FR-013**: The backup MUST NOT fill the disk. Before each run it MUST check four things and skip the run with an error log line when any check fails:
+  1. The backup folder is on a mounted disk other than the root disk (`findmnt`). When Drive 2 is not mounted, the empty mount folder sits on the root disk; the backup MUST NOT write there.
+  2. The folder is writable (a test file).
+  3. The backup folder holds less than its size cap (default 1 GiB) after pruning.
+  4. The disk keeps at least 10% free space after the copy.
+- **FR-014**: Pruning MUST delete only files that the backup made, by its own name pattern, inside its own folder, oldest first. It MUST never touch any other file on Drive 2, because that disk also holds the recovery archive.
+- **FR-015**: The team web page (Q2), if built, MUST be read-only, MUST need a token, and MUST show only the `rookery who --json` fields. It MUST never show mail bodies.
 
 ### Key Entities
 
-- **Token mapping**: token reference → (session, identity), with a created time and a revoked flag.
+- **Token mapping**: one token reference → one (session, identity), with a created time and a revoked flag.
 - **Heartbeat**: node ID, mailroom time, node version.
 - **Mailroom ID**: one stable value for each mailroom database.
 
@@ -120,6 +127,7 @@ When a node with an SSD exists, a person runs `rookery mailroom move --to URL`. 
 - **SC-002**: The Duly `--token-node` path passes its existing tests with no change on Duly's side.
 - **SC-003**: `rookery who` shows an agent as `offline` within 2 heartbeat intervals after its node stops.
 - **SC-004**: A restore from backup passes the integrity check and loses no mail stored before the backup.
+- **SC-006**: With Drive 2 unmounted, a backup run writes nothing and logs `backup-target-not-mounted`. With the size cap set to 2 copies, a third run deletes the oldest copy and no other file.
 - **SC-005**: A move of the mailroom between two folders on razer loses no mail, and every node uses the new URL after one command.
 
 ## Out of scope
