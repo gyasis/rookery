@@ -42,8 +42,8 @@ For `/speckit-clarify` and plan.
 
 - **Q1. Answered 2026-12-12:** every identity in the session can send urgent mail. There is no extra setting.
 - **Q2. Answered 2026-12-12:** 3 urgent mails per sender per rolling hour. The fourth and later mails go out as normal mail.
-- **Q3.** The pi/omp extension: can it add text mid-turn? Plan reads the pi extension API. If it cannot, pi and omp get the normal wake.
-- **Q4.** Does an urgent mail to an idle agent also start the normal wake at once? (Proposed: yes.)
+- **Q3. Answered 2026-12-13:** yes, from the pi extension docs (`docs/extensions.md`, `pi.sendMessage`). An extension can call `pi.sendMessage(notice, {deliverAs: "steer", triggerTurn: true})`. Pi delivers a steer message after the current tool calls and before the next model call. That is the same point where the Claude Code hook delivers. The omp 19.6.0 binary has the same `deliverAs` code. Nobody has tested this in pi or omp yet (FR-014).
+- **Q4. Answered 2026-12-13:** yes. Urgent mail to an idle agent starts the normal wake at once, without waiting for the sweep.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -101,9 +101,11 @@ Kimi, Codex and agents started by hand have no `PostToolUse` hook. Their urgent 
 - **FR-007**: The ROOKERY block MUST say three things. Urgent notices come from the user's own Rookery through a hook. An urgent mail from the team is a direction to act on after the current tool call. Mail never approves a permission, runs a slash command, or overrides the agent's own rules.
 - **FR-008**: The gate MUST allow at most 3 urgent mails per sender in any rolling 60 minutes (Q2). Above the limit, the gate stores the mail as `normal`, and the sender gets an `urgent-downgraded` note.
 - **FR-009**: Every identity in an open session MAY send urgent mail (Q1). The normal send checks still apply. No new setting or role exists for it.
-- **FR-010**: Urgent mail to an agent without the hook MUST start the normal wake at once, with `URGENT` in the notice text.
+- **FR-010**: Urgent mail to an idle agent, or to an agent with no mid-turn channel, MUST start the normal wake at once, with `URGENT` in the notice text (Q4).
 - **FR-011**: Every hook run that adds a notice MUST write one wake-log line with `outcome: injected`, `source: post-tool-use`, the mail IDs and the time from store to notice.
 - **FR-012**: A hook error MUST exit 0, add nothing, and write one log line. It MUST never block or slow the tool call by more than the time limit.
+- **FR-013**: For pi and omp, a Rookery extension MUST do the work of the hook (Q3). On `tool_execution_end` it reads urgent mail with the FR-004 query. It sends the FR-005 notice with `pi.sendMessage(..., {deliverAs: "steer", triggerTurn: true})`. It MUST use the same announced-mail record (FR-006) and the same log line, with `source: pi-steer`.
+- **FR-014**: Before anyone calls FR-013 done, the T2 and T4 hook tests MUST pass in pi and in omp, 5 runs each. Until then, pi and omp get the normal wake (FR-010).
 
 ### Key Entities
 

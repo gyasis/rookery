@@ -42,7 +42,11 @@ For `/speckit-clarify` and plan.
 - **Q1. Answered 2026-12-12:** one token per agent identity.
 - **Q2. Answered 2026-12-12:** the CLI first. A small read-only web page for the phone follows if it stays small: one page, the `rookery who --json` data, the same token.
 - **Q3. Answered 2026-12-12:** Drive 2 on razer, folder `/media/gyasis/Drive 2/backups/rookery/`. On 2026-12-12 the folder exists, it is writable, and the disk has 629 GB free. The backup must never fill the disk (FR-013).
-- **Q4.** The requirements for a later mailroom node: SSD only, a minimum free space, a UPS?
+- **Q4. Answered 2026-12-13:** a later mailroom node needs four things. The mailroom stays on razer until a node meets all four (D1).
+  1. Wired ethernet.
+  2. An SSD for the database, or the SD-card mode in the appendix after a test.
+  3. Clean power: the official supply, and `vcgencmd get_throttled` reads `0x0` on a Pi.
+  4. The backup to Drive 2 on razer keeps running over the LAN.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -100,7 +104,7 @@ When a node with an SSD exists, a person runs `rookery mailroom move --to URL`. 
 - **FR-003**: `--token-node` MUST keep working, as one case of the new mapping.
 - **FR-004**: `rookery token add|list|revoke` MUST manage the mappings. A secret MUST never appear in the database, in a log, or in command output (the existing `token_ref` rule).
 - **FR-005**: `rookery send` on a remote node MUST use `ROOKERY_URL` and its token, with the same flags as a local send.
-- **FR-006**: Each node watcher MUST send a heartbeat to the mailroom. The mailroom MUST store last-seen with its own clock.
+- **FR-006**: Each node watcher MUST send a heartbeat to the mailroom. The mailroom MUST keep last-seen in memory, with its own clock. It MUST write to the database only when a node changes state (online, offline). Heartbeats are the only steady writer, so this keeps disk writes close to the mail count.
 - **FR-007**: `rookery who` MUST list the identities of open sessions, with the fields of User Story 2. `--json` MUST give the same data for agents.
 - **FR-008**: A backup timer MUST copy the database with the SQLite online backup API into the backup folder. The folder is one setting with the Q3 path as its default. Each run MUST log the size, the duration, the copies kept and the free space.
 - **FR-009**: `rookery mailroom restore FILE` MUST check `PRAGMA integrity_check` before it replaces anything, and it MUST keep the replaced file.
@@ -136,3 +140,23 @@ When a node with an SSD exists, a person runs `rookery mailroom move --to URL`. 
 - **Urgent mail across machines.** Feature 007 covers urgent mail on one machine. A later feature can join the two.
 - **The Claude Code Remote Control route** (D3).
 - **mTLS and signed agent cards.** They stay in "Possible future work" in the README.
+
+## Appendix: a mailroom on a Pi SD card (an idea only, not planned)
+
+D1 stands: the mailroom stays on razer, and backups go to Drive 2. This appendix records an idea for later, with the facts measured on 2026-12-13.
+
+**Measured:**
+- Mail volume: 174 mails in 195 days, so less than 1 a day. The database is 512 KB.
+- The `appdesk` SD card already takes about 530 MB of writes a day from its current services (28.7 GB in 54 days, from `/sys/block/mmcblk0/stat`). Rookery mail at this volume adds a small part of that.
+- `appdesk` has 1.9 GB of RAM disk (`/dev/shm`), and only 148 KB of it in use.
+
+So the risk to the card is not the mail count. The risks are a steady writer, such as heartbeats in the database (FR-006 prevents that), and corruption at a power cut.
+
+**The idea, in five parts:**
+1. The live database sits on the RAM disk (`/dev/shm`). Normal work writes nothing to the card.
+2. Each send also appends one line (about 1 KB) to a journal file on the card, with `fsync`, before the mailroom confirms the send. That makes the RAM copy safe across a power cut.
+3. Each minute with a change, the SQLite online backup writes a copy to the card and one to Drive 2 on razer. After a good copy, the journal starts empty again.
+4. At boot, the mailroom restores the newest copy that passes `PRAGMA integrity_check`, then replays the journal.
+5. A clean shutdown writes one last copy.
+
+A high-endurance SD card (the kind built for dashcams) would lower the risk more. Before anyone uses this mode, a test must cut the power during a send burst and prove parts 2 and 4.
