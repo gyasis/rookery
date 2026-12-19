@@ -160,3 +160,10 @@ So the risk to the card is not the mail count. The risks are a steady writer, su
 5. A clean shutdown writes one last copy.
 
 A high-endurance SD card (the kind built for dashcams) would lower the risk more. Before anyone uses this mode, a test must cut the power during a send burst and prove parts 2 and 4.
+
+**Copy the whole card to Drive 2.** A worn card fails without warning. So a mailroom on a Pi card also needs a copy of the card itself, not only of the database. Razer pulls the copy over SSH. Razer reaches the Pi; the Pi never writes to razer.
+- **What:** a file-level copy of the card (`rsync` of `/`, except `/proc`, `/sys`, `/dev`, `/run`, `/tmp` and `/dev/shm`) into `/media/gyasis/Drive 2/backups/appdesk-card/`. Each run keeps a dated snapshot, with unchanged files hard-linked to the last one, so a weekly run adds only the changed files.
+- **When:** once a week, at a quiet hour.
+- **Size:** on 2026-12-19 the card holds 12 GB and Drive 2 has 629 GB free. The folder cap is 60 GB, and the oldest snapshots go first.
+- **Guards:** the same four checks as FR-013 (Drive 2 mounted, writable, under its cap, 10% of Drive 2 left free). Pruning deletes only snapshots inside its own folder.
+- **Restore test:** once, write the newest snapshot to a spare card and boot a Pi from it. Until that boot works, the copy counts as unproven.
