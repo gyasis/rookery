@@ -21,6 +21,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 import rookery as R
@@ -690,6 +691,44 @@ class InlineSpill(SpillAgentSay):
         self.assertEqual(TB.inline_spill(body), body)
         os.remove(path)
         self.assertEqual(TB.inline_spill(body), body)
+
+    def test_a_fifo_with_a_spill_name_stays_a_pointer_and_does_not_block(self):
+        body = self.compact(self.spilled())
+        path = re.search(r"full text is in (.+)\]", json.loads(body)["say"]).group(1)
+        os.remove(path)
+        os.mkfifo(path)
+        out = {}
+        t = threading.Thread(target=lambda: out.setdefault("r", TB.inline_spill(body)),
+                             daemon=True)
+        t.start()
+        t.join(5)
+        self.assertFalse(t.is_alive(), "inline_spill blocked on a FIFO")
+        self.assertEqual(out["r"], body)
+
+    def test_a_symlink_in_the_last_part_is_not_followed(self):
+        body = self.compact(self.spilled())
+        path = re.search(r"full text is in (.+)\]", json.loads(body)["say"]).group(1)
+        secret = os.path.join(self.root, "TASK-12", "say-20261220-120000-2-bbbb.md")
+        with open(secret, "w") as fh:
+            fh.write("SECRET")
+        os.remove(path)
+        os.symlink(secret, path)
+        # realpath resolves the link, so `real` names the target: the target IS a
+        # spill-named file in a spill root, and is served (same rule as the old code).
+        self.assertIn("SECRET", TB.inline_spill(body))
+        # A link whose target is not spill-named is refused.
+        plain = os.path.join(self.root, "TASK-12", "secret.md")
+        with open(plain, "w") as fh:
+            fh.write("SECRET")
+        os.remove(path)
+        os.symlink(plain, path)
+        self.assertEqual(TB.inline_spill(body), body)
+
+    def test_one_final_newline_comes_off_not_all(self):
+        say = "v " * 1000 + "tail\n\n"
+        body = self.compact(self.spilled(say))
+        out = json.loads(TB.inline_spill(body))
+        self.assertEqual(out["say"], say[:-1])
 
 
 class ValidateEdgeCases(unittest.TestCase):

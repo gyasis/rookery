@@ -670,12 +670,44 @@ def _spill_roots():
     return [os.path.realpath(r) for r in roots]
 
 
+def _read_spill_file(real):
+    """The text of a spill file, or None when it cannot be served. O_NOFOLLOW refuses a
+    symlink swapped in after the realpath check; O_NONBLOCK keeps a FIFO open from
+    blocking; the fstat on the OPEN handle refuses a non-regular file and one over
+    MAX_SPILL_SERVE_BYTES; the read itself is capped, so a file that grows after the
+    fstat cannot exhaust memory."""
+    try:
+        fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_SPILL_SERVE_BYTES:
+            return None
+        chunks, left = [], MAX_SPILL_SERVE_BYTES + 1
+        while left > 0:
+            chunk = os.read(fd, left)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            left -= len(chunk)
+        data = b"".join(chunks)
+        if len(data) > MAX_SPILL_SERVE_BYTES:
+            return None
+        return data.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(fd)
+
+
 def inline_spill(body):
     """Put the full text of a spilled say back into a stored mail body.
     The say must end with the spill line. The result has the full text as its say, and the
     spill file is no longer in "read". Rookery reads the file only when three checks pass:
-    the name has the spill form, the real path is in a spill root, and the size is at most
-    MAX_SPILL_SERVE_BYTES. In all other cases the body stays unchanged. It never raises."""
+    the name has the spill form, the real path is in a spill root, and the file is a
+    regular file of at most MAX_SPILL_SERVE_BYTES. In all other cases the body stays
+    unchanged. It never raises."""
     try:
         obj = json.loads(body)
         say = obj.get("say") if isinstance(obj, dict) else None
@@ -688,10 +720,11 @@ def inline_spill(body):
             return body
         if not any(real.startswith(r + os.sep) for r in _spill_roots()):
             return body
-        if os.path.getsize(real) > MAX_SPILL_SERVE_BYTES:
+        full = _read_spill_file(real)
+        if full is None:
             return body
-        with open(real, encoding="utf-8") as fh:
-            full = fh.read().rstrip("\n")
+        if full.endswith("\n"):   # write_spill adds one final newline; take one off, not all
+            full = full[:-1]
         read = obj.get("read")
         if isinstance(read, list):
             read = [p for p in read if p != path]
