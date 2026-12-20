@@ -659,7 +659,7 @@ def drop_spill(path):
 # So the mailroom puts the full text back into the say before it serves the mail to a remote node.
 _SPILL_FILE = re.compile(r"say-\d{8}-\d{6}-\d+-[0-9a-f]{4}\.md")
 _SPILL_TAIL = re.compile(r"\n\n\[Message cut\. The full text is in (.+)\]\Z")
-MAX_SPILL_SERVE_BYTES = 256 * 1024
+MAX_SPILL_SERVE_BYTES = 64 * 1024
 
 
 def _spill_roots():

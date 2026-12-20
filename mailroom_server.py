@@ -43,10 +43,33 @@ CARD_KEY = None  # Ed25519 private-key path -> sign the agent card
 TOKEN_NODE = None  # (session, name) from --token-node: the identity a bearer-token /send uses
 
 
+# One reply puts back at most this many bytes of spilled text. rookery_remote refuses a reply
+# over 1 MB. A mail over the budget keeps its say short, with the spill path.
+MAX_SPILL_REPLY_BYTES = 512 * 1024
+
+
+class _SpillBudget:
+    """The spilled text that one reply may still put back."""
+
+    def __init__(self, limit=MAX_SPILL_REPLY_BYTES):
+        self.left = limit
+
+    def body(self, body):
+        """A mail body as a remote node gets it. A spilled say comes back in full while the
+        budget lasts, because the spill file is on this host and the remote node cannot open it."""
+        if not isinstance(body, str):
+            return body
+        out = turn_block.inline_spill(body)
+        grew = len(out.encode("utf-8")) - len(body.encode("utf-8"))
+        if out is body or grew > self.left:
+            return body
+        self.left -= grew
+        return out
+
+
 def _remote_body(body):
-    """A mail body as a remote node gets it: a spilled say comes back in full, because the
-    spill file is on this host and the remote node cannot open it."""
-    return turn_block.inline_spill(body) if isinstance(body, str) else body
+    """One body served on its own, with a full budget."""
+    return _SpillBudget().body(body)
 
 
 def _rows(rs):
@@ -265,6 +288,7 @@ def _push_watch(sender, mid, tid, ctx, url, token, timeout=120):
             "SELECT * FROM inbox WHERE recipient=? AND id>? AND status IN ('pending','inflight','done') ORDER BY id", (sender, mid)
         ).fetchall()
         if replies:
+            budget = _SpillBudget()
             task = {
                 "id": tid,
                 "contextId": ctx,
@@ -272,7 +296,7 @@ def _push_watch(sender, mid, tid, ctx, url, token, timeout=120):
                 "artifacts": [
                     {
                         "artifactId": f"reply-{r['id']}",
-                        "parts": [{"text": _remote_body(r["body"]), "mediaType": "text/plain"}],
+                        "parts": [{"text": budget.body(r["body"]), "mediaType": "text/plain"}],
                     }
                     for r in replies
                 ],
@@ -349,11 +373,12 @@ def a2a_rpc(conn, rpc, principal="a2a"):
             (row["sender"], mid),
         ).fetchall()
         state = "completed" if replies else _A2A_STATE.get(row["status"], "unknown")
+        budget = _SpillBudget()
         artifacts = [
             {
                 "artifactId": f"reply-{r['id']}",
                 "name": "reply",
-                "parts": [{"text": _remote_body(r["body"]), "mediaType": "text/plain"}],
+                "parts": [{"text": budget.body(r["body"]), "mediaType": "text/plain"}],
             }
             for r in replies
         ]
@@ -463,13 +488,16 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ("/.well-known/agent-card.json", "/.well-known/agent.json"):
             return self._reply(agent_card(c))
         if u.path == "/inbox":
+            budget = _SpillBudget()
             _seen_remote(c, principal, q["node"][0])
             return self._reply(
-                {"messages": [dict(m, body=_remote_body(m["body"]))
+                {"messages": [dict(m, body=budget.body(m["body"]))
                               for m in mail_gate.unread_by_name(c, q["node"][0], with_body=True)]}
             )
         if u.path == "/thread":
-            return self._reply({"messages": _rows(R.fetch_thread(c, q["node"][0]))})
+            budget = _SpillBudget()
+            return self._reply({"messages": [dict(r, body=budget.body(r["body"]))
+                                             for r in _rows(R.fetch_thread(c, q["node"][0]))]})
         if u.path == "/approve":
             return mailroom_handshake.handle_approve_form(self, c, None, None)
         if u.path == "/pending":

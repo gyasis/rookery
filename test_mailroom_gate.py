@@ -192,19 +192,33 @@ class ReadsByName(GateHttpBase):
             self.assertEqual(c.execute("SELECT status FROM inbox WHERE id=?", (mid,)).fetchone()[0],
                              "done")
 
-    def test_inbox_serves_a_spilled_say_in_full(self):
-        say = " ".join(f"w{i}" for i in range(600))
-        path = os.path.join(self.root, "T1", "say-20261220-120000-1-abcd.md")
-        os.makedirs(os.path.dirname(path))
+    def spill_mail(self, say, n=0):
+        path = os.path.join(self.root, "T1", f"say-20261220-120000-{n}-abcd.md")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(say + "\n")
         short = json.dumps({"say": say[:50] + f"\n\n[Message cut. The full text is in {path}]",
                             "read": [path], "to": "N"}, separators=(",", ":"), sort_keys=True)
-        mid = self.put("N", self.sid, body=short)
-        (row,) = [r for r in self.get("/inbox?node=N")["messages"] if r["id"] == mid]
-        body = json.loads(row["body"])
-        self.assertEqual(body["say"], say)
-        self.assertNotIn("read", body)
+        return self.put("N", self.sid, body=short)
+
+    def test_inbox_and_thread_serve_a_spilled_say_in_full(self):
+        say = " ".join(f"w{i}" for i in range(600))
+        mid = self.spill_mail(say)
+        for route in ("/inbox?node=N", "/thread?node=N"):
+            with self.subTest(route=route):
+                (row,) = [r for r in self.get(route)["messages"] if r["id"] == mid]
+                body = json.loads(row["body"])
+                self.assertEqual(body["say"], say)
+                self.assertNotIn("read", body)
+
+    def test_one_reply_puts_back_at_most_the_budget(self):
+        say = "y" * (60 * 1024)       # under the 64 KiB file cap; 9 of them exceed 512 KiB
+        mids = [self.spill_mail(say, n) for n in range(9)]
+        rows = {r["id"]: r for r in self.get("/inbox?node=N")["messages"]}
+        full = [m for m in mids if json.loads(rows[m]["body"])["say"] == say]
+        self.assertEqual(len(full), 8)
+        (short,) = [m for m in mids if m not in full]
+        self.assertIn("[Message cut.", json.loads(rows[short]["body"])["say"])
 
     def test_inbox_returns_rows_to_name_and_agent_id_only_and_changes_nothing(self):
         before = self.snap()
