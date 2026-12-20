@@ -234,6 +234,29 @@ class ReadsByName(GateHttpBase):
         self.assertEqual(body["say"], say)
         self.assertNotIn("read", body)
 
+    def test_a_shrinking_spill_does_not_refund_the_budget(self):
+        # an empty spill file makes the inlined body SHORTER than the pointer body
+        path = os.path.join(self.root, "T1", "say-20261220-120000-9-abcd.md")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").close()
+        body = json.dumps({"say": "x" * 300 + f"\n\n[Message cut. The full text is in {path}]",
+                           "read": [path]}, separators=(",", ":"), sort_keys=True)
+        budget = mailroom_server._SpillBudget(limit=100)
+        out = budget.body(body)
+        self.assertLess(len(out), len(body))   # it really shrank
+        self.assertEqual(budget.left, 100)     # and nothing was refunded
+
+    def test_a_spent_budget_keeps_the_pointer(self):
+        say = "y" * 2000
+        path = os.path.join(self.root, "T1", "say-20261220-120000-8-abcd.md")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(say + "\n")
+        body = json.dumps({"say": "y" * 50 + f"\n\n[Message cut. The full text is in {path}]"},
+                          separators=(",", ":"), sort_keys=True)
+        budget = mailroom_server._SpillBudget(limit=0)
+        self.assertEqual(budget.body(body), body)
+
     def test_inbox_returns_rows_to_name_and_agent_id_only_and_changes_nothing(self):
         before = self.snap()
         rows = self.get("/inbox?node=N")["messages"]

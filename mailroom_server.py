@@ -57,19 +57,16 @@ class _SpillBudget:
     def body(self, body):
         """A mail body as a remote node gets it. A spilled say comes back in full while the
         budget lasts, because the spill file is on this host and the remote node cannot open it."""
-        if not isinstance(body, str):
+        if not isinstance(body, str) or self.left <= 0:
             return body
         out = turn_block.inline_spill(body)
-        grew = len(out.encode("utf-8")) - len(body.encode("utf-8"))
-        if out is body or grew > self.left:
+        if out is body:
             return body
-        self.left -= grew
+        grew = len(out.encode("utf-8")) - len(body.encode("utf-8"))
+        if grew > self.left:
+            return body
+        self.left -= max(0, grew)   # a spill that SHRINKS the body pays nothing, never refunds
         return out
-
-
-def _remote_body(body):
-    """One body served on its own, with a full budget."""
-    return _SpillBudget().body(body)
 
 
 def _rows(rs):
@@ -557,6 +554,7 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             emit({"id": tid, "contextId": ctx, "status": {"state": "submitted"}})
+            budget = _SpillBudget()   # the whole stream is one logical reply
             deadline, seen = time.time() + 60, set()
             while time.time() < deadline:
                 replies = conn.execute(
@@ -574,7 +572,7 @@ class Handler(BaseHTTPRequestHandler):
                             "artifact": {
                                 "artifactId": f"reply-{r['id']}",
                                 "parts": [
-                                    {"text": _remote_body(r["body"]), "mediaType": "text/plain"}
+                                    {"text": budget.body(r["body"]), "mediaType": "text/plain"}
                                 ],
                             },
                         }
