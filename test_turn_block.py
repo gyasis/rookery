@@ -645,6 +645,53 @@ class SpillAgentSay(Base):
         self.assertFalse(os.path.exists(os.path.join(self.root, "TASK-12")))
 
 
+class InlineSpill(SpillAgentSay):
+    """inline_spill(): the mailroom puts a spilled say back in full for a remote node."""
+
+    def spilled(self, say="w " * 1000):
+        return self.sent_body(dispatch(self.conn, self.block_text(say, read=["a.md"]), self.ctx))
+
+    def compact(self, obj):
+        return json.dumps(obj, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+
+    def test_full_say_comes_back_and_the_file_leaves_read(self):
+        say = " ".join(f"w{i}" for i in range(600))
+        out = json.loads(TB.inline_spill(self.compact(self.spilled(say))))
+        self.assertEqual(out["say"], say)
+        self.assertEqual(out["read"], ["a.md"])
+
+    def test_read_with_only_the_spill_file_is_dropped(self):
+        body = self.sent_body(dispatch(self.conn, self.block_text("v " * 1000), self.ctx))
+        out = json.loads(TB.inline_spill(self.compact(body)))
+        self.assertNotIn("read", out)
+
+    def test_short_mail_and_non_json_stay_unchanged(self):
+        for body in ("hi", "", "[1]", self.compact({"say": "short"}), self.compact({"say": 5})):
+            self.assertEqual(TB.inline_spill(body), body)
+
+    def test_a_forged_tail_reads_no_file_outside_the_rules(self):
+        outside = os.path.join(self.tmp.name, "say-20261220-120000-1-abcd.md")
+        wrong_name = os.path.join(self.root, "TASK-12", "secret.md")
+        os.makedirs(os.path.dirname(wrong_name), exist_ok=True)
+        for path in (outside, wrong_name):
+            with open(path, "w") as fh:
+                fh.write("SECRET")
+        dotdot = os.path.join(self.root, "..", os.path.basename(outside))
+        for path in (outside, wrong_name, dotdot, "/etc/passwd"):
+            body = self.compact({"say": f"x\n\n[Message cut. The full text is in {path}]"})
+            with self.subTest(path=path):
+                self.assertEqual(TB.inline_spill(body), body)
+
+    def test_an_oversize_or_missing_file_stays_a_pointer(self):
+        body = self.compact(self.spilled())
+        path = re.search(r"full text is in (.+)\]", json.loads(body)["say"]).group(1)
+        with open(path, "w") as fh:
+            fh.write("x" * (TB.MAX_SPILL_SERVE_BYTES + 1))
+        self.assertEqual(TB.inline_spill(body), body)
+        os.remove(path)
+        self.assertEqual(TB.inline_spill(body), body)
+
+
 class ValidateEdgeCases(unittest.TestCase):
     """Direct validate() checks: surrogates, control chars, rule order, kinds."""
 

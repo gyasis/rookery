@@ -192,6 +192,20 @@ class ReadsByName(GateHttpBase):
             self.assertEqual(c.execute("SELECT status FROM inbox WHERE id=?", (mid,)).fetchone()[0],
                              "done")
 
+    def test_inbox_serves_a_spilled_say_in_full(self):
+        say = " ".join(f"w{i}" for i in range(600))
+        path = os.path.join(self.root, "T1", "say-20261220-120000-1-abcd.md")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(say + "\n")
+        short = json.dumps({"say": say[:50] + f"\n\n[Message cut. The full text is in {path}]",
+                            "read": [path], "to": "N"}, separators=(",", ":"), sort_keys=True)
+        mid = self.put("N", self.sid, body=short)
+        (row,) = [r for r in self.get("/inbox?node=N")["messages"] if r["id"] == mid]
+        body = json.loads(row["body"])
+        self.assertEqual(body["say"], say)
+        self.assertNotIn("read", body)
+
     def test_inbox_returns_rows_to_name_and_agent_id_only_and_changes_nothing(self):
         before = self.snap()
         rows = self.get("/inbox?node=N")["messages"]

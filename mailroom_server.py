@@ -29,6 +29,7 @@ import rookery as R
 import security  # swappable auth/authz/credential/inspection policy
 import mailroom_handshake
 import mailroom_bootstrap
+import turn_block
 import mail_gate  # the one door for mail from a local sender
 import rookery_identity
 import address_book
@@ -40,6 +41,12 @@ PUBLIC_URL = "http://localhost:8765"
 DEFAULT_NODE = "mailroom"
 CARD_KEY = None  # Ed25519 private-key path -> sign the agent card
 TOKEN_NODE = None  # (session, name) from --token-node: the identity a bearer-token /send uses
+
+
+def _remote_body(body):
+    """A mail body as a remote node gets it: a spilled say comes back in full, because the
+    spill file is on this host and the remote node cannot open it."""
+    return turn_block.inline_spill(body) if isinstance(body, str) else body
 
 
 def _rows(rs):
@@ -265,7 +272,7 @@ def _push_watch(sender, mid, tid, ctx, url, token, timeout=120):
                 "artifacts": [
                     {
                         "artifactId": f"reply-{r['id']}",
-                        "parts": [{"text": r["body"], "mediaType": "text/plain"}],
+                        "parts": [{"text": _remote_body(r["body"]), "mediaType": "text/plain"}],
                     }
                     for r in replies
                 ],
@@ -346,7 +353,7 @@ def a2a_rpc(conn, rpc, principal="a2a"):
             {
                 "artifactId": f"reply-{r['id']}",
                 "name": "reply",
-                "parts": [{"text": r["body"], "mediaType": "text/plain"}],
+                "parts": [{"text": _remote_body(r["body"]), "mediaType": "text/plain"}],
             }
             for r in replies
         ]
@@ -458,7 +465,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/inbox":
             _seen_remote(c, principal, q["node"][0])
             return self._reply(
-                {"messages": mail_gate.unread_by_name(c, q["node"][0], with_body=True)}
+                {"messages": [dict(m, body=_remote_body(m["body"]))
+                              for m in mail_gate.unread_by_name(c, q["node"][0], with_body=True)]}
             )
         if u.path == "/thread":
             return self._reply({"messages": _rows(R.fetch_thread(c, q["node"][0]))})
@@ -538,7 +546,7 @@ class Handler(BaseHTTPRequestHandler):
                             "artifact": {
                                 "artifactId": f"reply-{r['id']}",
                                 "parts": [
-                                    {"text": r["body"], "mediaType": "text/plain"}
+                                    {"text": _remote_body(r["body"]), "mediaType": "text/plain"}
                                 ],
                             },
                         }
