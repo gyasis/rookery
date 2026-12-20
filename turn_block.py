@@ -503,20 +503,49 @@ def _pos_int(v):
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 1 else None
 
 
-def loop_limits():
-    """(loop_limit, loop_pair_limit) from the Rookery config (FR-039). A missing, non-integer or
-    < 1 loop_limit gives 10. A missing or bad loop_pair_limit gives 3 x loop_limit."""
+LOOP_BINDINGS = ("loop-limit", "loop-pair-limit")
+
+
+def _session_loop(conn, session_id):
+    """{kind: int} of the loop-limit and loop-pair-limit bindings of the session (set by `rookery up`
+    from the team file). A missing or non-integer value is left out."""
+    if conn is None or not session_id:
+        return {}
+    rows = conn.execute("SELECT kind, value FROM bindings WHERE session_id=? AND owner_type='session' "
+                        "AND kind IN (?, ?) ORDER BY created_at, rowid", (session_id, *LOOP_BINDINGS)).fetchall()
+    out = {}
+    for kind, value in rows:
+        try:
+            v = _pos_int(int(value))
+        except (TypeError, ValueError):
+            v = None
+        if v:
+            out[kind] = v
+    return out
+
+
+def loop_limits(conn=None, session_id=None):
+    """(loop_limit, loop_pair_limit) for the session: the session's own value (team file), else the
+    Rookery config (FR-039), else the default. A missing, non-integer or < 1 loop_limit gives 10. A
+    missing or bad loop_pair_limit gives 3 x the loop_limit in force. A session that sets loop_limit
+    without loop_pair_limit gets 3 x its own limit, not the config pair limit. Without a session,
+    the config and the defaults apply."""
     import rookery_identity     # local: rookery_identity imports this module
     try:
         cfg = rookery_identity.load_config(persist=False)
     except Exception:
         cfg = {}
-    limit = _pos_int(cfg.get("loop_limit")) or DEFAULT_LOOP_LIMIT
-    return limit, _pos_int(cfg.get("loop_pair_limit")) or 3 * limit
+    mine = _session_loop(conn, session_id)
+    limit = mine.get("loop-limit") or _pos_int(cfg.get("loop_limit")) or DEFAULT_LOOP_LIMIT
+    if "loop-limit" in mine:    # the session's own limit also sets the scale of its pair limit
+        pair = mine.get("loop-pair-limit") or 3 * limit
+    else:
+        pair = mine.get("loop-pair-limit") or _pos_int(cfg.get("loop_pair_limit")) or 3 * limit
+    return limit, pair
 
 
-def loop_limit() -> int:
-    return loop_limits()[0]
+def loop_limit(conn=None, session_id=None) -> int:
+    return loop_limits(conn, session_id)[0]
 
 
 def reset_loop_counts(conn, agent_id) -> int:

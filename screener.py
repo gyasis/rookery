@@ -469,7 +469,7 @@ def _act_pre(conn, mail_id, owner, cfg, envelope):
             sug = _last(conn, mail_id, "suggest", rec["attempt"])
             peer = sug["label"] if sug and sug["label"] not in (None, "none") else None
             bid = rookery.quarantine(conn, mail_id, rec["label"], by, suggest=peer, commit=False,
-                                     bounce_limit=mail_gate.loop_limit())
+                                     bounce_limit=mail_gate.loop_limit(conn, rookery.get_message(conn, mail_id)["session_id"]))
             action = "quarantine"
             m = rookery.get_message(conn, mail_id)   # a veto closes the thread, same transaction (D16, FR-022a)
             if m["thread"]:
@@ -658,7 +658,8 @@ def _t2_act(conn, mail, rec_id, label, by):
             rookery._decide_from_open(conn, mail["id"], "pending", "release", None, by, commit=False)
             action = "release"
         else:
-            bid = rookery.quarantine(conn, mail["id"], label, by, commit=False, bounce_limit=mail_gate.loop_limit())
+            bid = rookery.quarantine(conn, mail["id"], label, by, commit=False,
+                                     bounce_limit=mail_gate.loop_limit(conn, mail["session_id"]))
             action = "quarantine"
             if mail["thread"]:
                 conn.execute("UPDATE threads SET status='closed', closed_by=?, closed_at=?, close_reason='veto' "

@@ -1306,6 +1306,50 @@ class LoopBreaker(Base):
         res = self.ping_pong(5)
         self.assertEqual([r["outcome"] for r in res], ["sent"] * 3 + ["loop-held"] * 2)
 
+    def bind(self, session, kind, value):
+        RI.set_session_binding(self.conn, session["session_id"], kind, value)
+
+    def test_session_limit_applies_to_that_session(self):
+        self.bind(self.alpha, "loop-limit", "3")
+        res = self.ping_pong(5)
+        self.assertEqual([r["outcome"] for r in res], ["sent"] * 3 + ["loop-held"] * 2)
+
+    def test_session_limit_beats_config(self):
+        os.makedirs(os.path.join(self.tmp.name, ".rookery"), exist_ok=True)
+        with open(os.path.join(self.tmp.name, ".rookery", "config.json"), "w") as fh:
+            json.dump({"loop_limit": 20}, fh)
+        self.bind(self.alpha, "loop-limit", "2")
+        res = self.ping_pong(3)
+        self.assertEqual([r["outcome"] for r in res], ["sent"] * 2 + ["loop-held"])
+
+    def test_other_session_keeps_global_limit(self):
+        self.bind(self.alpha, "loop-limit", "2")
+        other = RI.new_identity(self.conn, self.beta["session_id"], "beta-two")
+        ctx = dict(self.ctx, session=self.beta)
+        res = []
+        for i in range(11):
+            a, b = (self.beta_only, other) if i % 2 == 0 else (other, self.beta_only)
+            res.append(dispatch(self.conn, self.block(b["name"]), dict(ctx, identity=a)))
+        self.assertEqual([r["outcome"] for r in res], ["sent"] * 10 + ["loop-held"])
+        self.assertEqual(TB.loop_limits(self.conn, self.beta["session_id"])[0], 10)
+
+    def test_no_binding_is_the_old_behaviour(self):
+        self.assertEqual(TB.loop_limits(self.conn, self.alpha["session_id"]), (10, 30))
+        self.assertEqual(TB.loop_limits(), (10, 30))
+
+    def test_session_pair_limit(self):
+        self.bind(self.alpha, "loop-pair-limit", "4")
+        res = self.ping_pong(3, "T1") + self.ping_pong(3, "T2")
+        self.assertEqual([r["outcome"] for r in res], ["sent"] * 4 + ["loop-held"] * 2)
+
+    def test_session_limit_alone_scales_pair_limit(self):
+        self.bind(self.alpha, "loop-limit", "4")
+        self.assertEqual(TB.loop_limits(self.conn, self.alpha["session_id"]), (4, 12))
+
+    def test_bad_session_binding_falls_back(self):
+        self.bind(self.alpha, "loop-limit", "zero")
+        self.assertEqual(TB.loop_limits(self.conn, self.alpha["session_id"])[0], 10)
+
     def test_default_limit_is_ten_in_packaged_config(self):
         import rookery_identity
         self.assertEqual(rookery_identity.load_config(persist=False)["loop_limit"], 10)
