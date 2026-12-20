@@ -62,6 +62,21 @@ class TeamFile(unittest.TestCase):
         t.update(kw)
         return t
 
+    def test_loop_limits_load(self):
+        team = rookery_team.load(self.write(self.team(agent(), loop_limit=4, loop_pair_limit=9)), CONFIG)
+        self.assertEqual((team["loop_limit"], team["loop_pair_limit"]), (4, 9))
+
+    def test_loop_limits_absent_are_fine(self):
+        team = rookery_team.load(self.write(self.team(agent())), CONFIG)
+        self.assertNotIn("loop_limit", team)
+
+    def test_bad_loop_limit_is_refused(self):
+        for key in ("loop_limit", "loop_pair_limit"):
+            for bad in (0, -3, "5", 2.5, True, None, [3]):
+                with self.subTest(key=key, bad=bad):
+                    p = self.one(self.team(agent(), **{key: bad}), None, None)
+                    self.assertEqual(p, f"The {key} must be a whole number of 1 or more.")
+
     def test_valid_example_loads(self):
         team = rookery_team.load(self.write(EXAMPLE), CONFIG)
         self.assertEqual(team["session"], "auth-fix")

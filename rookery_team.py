@@ -110,6 +110,11 @@ def load(path, config=None, session=None, make_name=None) -> dict:
             err(None, None, "The ask_budget must be a positive whole number.")
     if "screener" in team and not isinstance(team["screener"], bool):
         err(None, None, "The screener must be true or false.")
+    for key in ("loop_limit", "loop_pair_limit"):
+        if key in team:
+            v = team[key]
+            if not isinstance(v, int) or isinstance(v, bool) or v < 1:
+                err(None, None, f"The {key} must be a whole number of 1 or more.")
     if "sweep_s" in team:                 # feature 006 FR-014: the session watcher interval
         v = team["sweep_s"]
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:

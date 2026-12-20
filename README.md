@@ -149,6 +149,20 @@ Add `--session NAME` to name the session. The flag wins over `session` in the te
 
 It starts only the panes that are not alive, and no second sweep. `"screener": true` in the team file turns screening on for the session.
 
+**Team file keys.** Besides `session`, `agents`, `task` and `acceptance`, a team file can set:
+
+| Key | Value | Effect |
+|---|---|---|
+| `screener` | `true` or `false` | Turns screening on for this session. |
+| `ask_budget` | whole number, 1 or more | The limit on `ask` mail per task in this session. |
+| `sweep_s` | number of seconds, above 0 | The interval of the session sweep. |
+| `loop_limit` | whole number, 1 or more | The loop breaker limit of this session (see below). |
+| `loop_pair_limit` | whole number, 1 or more | The pair limit of this session (see below). |
+
+**Loop breaker.** An agent mail that makes more than `loop_limit` mails on one task between two agents, with no human prompt in between, is held with the reason `loop`. `loop_pair_limit` caps the same two agents over all tasks. A bounce from Rookery to one sender counts against `loop_limit` too. A prompt from a person resets the counters. The defaults are 10 and 30, set by `loop_limit` and `loop_pair_limit` in `~/.rookery/config.json`.
+
+`loop_limit` and `loop_pair_limit` in the team file apply to that session only. Every other session keeps the values of the config. For one session the order is: the value of the team file, the config, the default. A session that sets `loop_limit` and no `loop_pair_limit` gets a pair limit of 3 times its own `loop_limit`. `rookery up` stores the values on the session, and a run of `rookery up` with the key removed from the file removes them. A value that is not a whole number of 1 or more is refused: `rookery up` and `rookery-wizard --check FILE` print `The <key> must be a whole number of 1 or more.` and change nothing.
+
 What it builds:
 
 - A session, and an identity for each agent.

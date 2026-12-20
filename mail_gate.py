@@ -70,7 +70,7 @@ def _hold_quarantine(conn, sender, sid, recipient, body, topic, reason, note, su
     msg_id = rookery.send(conn, sender, recipient, body, topic=topic, hold=True,
                           session_id=sid, commit=False, thread=thread)
     bounce_id = rookery.quarantine(conn, msg_id, reason, decided_by=decided_by, note=note,
-                                   suggest=suggest, commit=False, bounce_limit=loop_limit())
+                                   suggest=suggest, commit=False, bounce_limit=loop_limit(conn, sid))
     conn.execute("INSERT INTO screen_mail(mail_id, session_id, state, final_label, final_by, decided_at) "
                  "VALUES(?,?,?,?,?,?)", (msg_id, sid, "decided", reason, decided_by, rookery.now()))
     return msg_id, bounce_id
@@ -97,7 +97,7 @@ def quarantine_malformed(conn, ctx, recipient, body, topic, reason, note, sugges
 def _bounce(conn, sid, sender, topic, text):
     """A plain-text bounce from `rookery` to the sender, in the caller's transaction. A bounce loop is held (FR-039).
     Returns the bounce ID."""
-    held = rookery.count_loop(conn, sid, [("~bounce", "rookery", sender, loop_limit())])
+    held = rookery.count_loop(conn, sid, [("~bounce", "rookery", sender, loop_limit(conn, sid))])
     bid = rookery.send(conn, "rookery", sender, text, topic=topic, session_id=sid, hold=True if held else None,
                        commit=False)
     if held:
@@ -112,7 +112,7 @@ def _send_counted(conn, sender_id, recipient_id, body, task, sid, topic=None, th
     loop_pair_limit). At either limit the mail is stored `held` with reason `loop` instead, and no
     counter moves. `hold_reason` (a pre-store hold, such as `screening`) holds the mail and is counted too;
     the reason `loop` takes precedence. Runs inside the caller's transaction. Returns (msg_id, loop_held)."""
-    limit, pair_limit = loop_limits()
+    limit, pair_limit = loop_limits(conn, sid)
     held = rookery.count_loop(conn, sid, [(task, sender_id, recipient_id, limit),
                                           ("~pair", sender_id, recipient_id, pair_limit)])
     msg_id = rookery.send(conn, sender_id, recipient_id, body, topic=topic, session_id=sid,

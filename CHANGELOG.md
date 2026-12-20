@@ -6,6 +6,7 @@ Rookery drops the node mesh from before 0.7. Every sender needs a session.
 
 ### Added
 
+- Team file keys `loop_limit` and `loop_pair_limit` set the loop breaker for that session only. Other sessions keep the values of `~/.rookery/config.json`. `rookery up` stores them as session bindings `loop-limit` and `loop-pair-limit`. A value that is not a whole number of 1 or more is refused by the team loader.
 - `rookery send` and agent blocks (Stop hook, `rookery turn`): a SAY longer than 1,200 characters goes in full to a file in the project folder: `TASK/say-<time>-<pid>-<id>.md`. A task name that is not a safe folder name uses `mail/`. The mail keeps the start of the text and a line with the file path, and lists the file under `read`. Rookery writes the file only after the mail passes its checks. A block over the limit no longer comes back as a `malformed` bounce.
 - `test_acceptance_wake.py`: acceptance 5 to 7 against a real watcher, herdr pane and tmux server (`ROOKERY_ACCEPT=1`). Fixtures `boxagent` and `inboxagent` stand in for agents.
 - Wake tiers 3 and 4: an agent on this computer with no pane binding waits `after_s_unbound` (default 0) in place of `after_s`. A plain-terminal agent then gets tier 3 or 4 on the first wake step. Remote agents keep `after_s`.

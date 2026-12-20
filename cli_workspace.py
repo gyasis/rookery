@@ -349,6 +349,13 @@ def _build_rows(conn, team, host, root, config):
         else:
             conn.execute("DELETE FROM bindings WHERE session_id=? AND owner_type='session' AND kind=?",
                          (sid, SCREENER_BINDING))
+        # Same rule for the loop limits: the team file is the source of truth for this session.
+        for key, kind in (("loop_limit", "loop-limit"), ("loop_pair_limit", "loop-pair-limit")):
+            conn.execute("DELETE FROM bindings WHERE session_id=? AND owner_type='session' AND kind=?",
+                         (sid, kind))
+            if team.get(key) is not None:
+                conn.execute("INSERT INTO bindings(session_id, owner_type, owner_id, kind, value, created_at) "
+                             "VALUES(?,?,?,?,?,?)", (sid, "session", sid, kind, str(team[key]), ri._now_iso()))
         conn.execute("DELETE FROM session_context WHERE session_id=?", (session["session_id"],))
         conn.execute("INSERT INTO session_context(session_id, task, acceptance, ask_budget, updated_at) "
                      "VALUES(?,?,?,?,?)", (session["session_id"], team.get("task"),

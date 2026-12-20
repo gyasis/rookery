@@ -128,6 +128,39 @@ class UpSweep(tb.UpBuild):
         self.run_up("--json")
         self.assertEqual(self.bindings("screener-enabled"), [])
 
+    def test_sw_loop_limits_stored_on_the_session(self):
+        self.write_team(self.spec(loop_limit=4, loop_pair_limit=9))
+        d = json.loads(self.run_up("--json")[0])
+        sid = d["session_id"]
+        self.assertEqual(self.bindings("loop-limit"), [("session", sid, sid, "4")])
+        self.assertEqual(self.bindings("loop-pair-limit"), [("session", sid, sid, "9")])
+        import turn_block
+        conn = sqlite3.connect(self.db)
+        try:
+            self.assertEqual(turn_block.loop_limits(conn, sid), (4, 9))
+        finally:
+            conn.close()
+
+    def test_sw_loop_limit_rerun_replaces_and_absent_removes(self):
+        self.write_team(self.spec(loop_limit=4))
+        self.run_up("--json")
+        self.write_team(self.spec(loop_limit=6))
+        self.run_up("--json")
+        self.assertEqual([b[3] for b in self.bindings("loop-limit")], ["6"])
+        self.write_team(self.spec())
+        self.run_up("--json")
+        self.assertEqual(self.bindings("loop-limit"), [])
+
+    def test_sw_loop_limit_absent_writes_none(self):
+        self.run_up("--json")
+        self.assertEqual(self.bindings("loop-limit"), [])
+        self.assertEqual(self.bindings("loop-pair-limit"), [])
+
+    def test_sw_bad_loop_limit_is_team_error(self):
+        self.write_team(self.spec(loop_limit=0))
+        self.run_up("--json", code=2)
+        self.assertEqual(self.spawns, [])
+
     def test_sw_screener_absent_writes_none(self):
         self.run_up("--json")
         self.assertEqual(self.bindings("screener-enabled"), [])
