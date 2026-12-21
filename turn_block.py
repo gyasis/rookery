@@ -655,6 +655,89 @@ def drop_spill(path):
             pass
 
 
+# A spill file names a path on the sender's host. An agent on another host cannot open it.
+# So the mailroom puts the full text back into the say before it serves the mail to a remote node.
+_SPILL_FILE = re.compile(r"say-\d{8}-\d{6}-\d+-[0-9a-f]{4}\.md")
+_SPILL_TAIL = re.compile(r"\n\n\[Message cut\. The full text is in (.+)\]\Z")
+MAX_SPILL_SERVE_BYTES = 64 * 1024
+
+
+def _spill_roots():
+    """The folders that hold spill files: ROOKERY_ROOT, and ~/.rookery/projects."""
+    roots = [os.path.expanduser("~/.rookery/projects")]
+    if os.environ.get("ROOKERY_ROOT"):
+        roots.append(os.environ["ROOKERY_ROOT"])
+    return [os.path.realpath(r) for r in roots]
+
+
+def _read_spill_file(real):
+    """The text of a spill file, or None when it cannot be served. O_NOFOLLOW refuses a
+    symlink swapped in after the realpath check; O_NONBLOCK keeps a FIFO open from
+    blocking; the fstat on the OPEN handle refuses a non-regular file and one over
+    MAX_SPILL_SERVE_BYTES; the read itself is capped, so a file that grows after the
+    fstat cannot exhaust memory."""
+    try:
+        fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_SPILL_SERVE_BYTES:
+            return None
+        chunks, left = [], MAX_SPILL_SERVE_BYTES + 1
+        while left > 0:
+            chunk = os.read(fd, left)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            left -= len(chunk)
+        data = b"".join(chunks)
+        if len(data) > MAX_SPILL_SERVE_BYTES:
+            return None
+        return data.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(fd)
+
+
+def inline_spill(body):
+    """Put the full text of a spilled say back into a stored mail body.
+    The say must end with the spill line. The result has the full text as its say, and the
+    spill file is no longer in "read". Rookery reads the file only when three checks pass:
+    the name has the spill form, the real path is in a spill root, and the file is a
+    regular file of at most MAX_SPILL_SERVE_BYTES. In all other cases the body stays
+    unchanged. It never raises."""
+    try:
+        obj = json.loads(body)
+        say = obj.get("say") if isinstance(obj, dict) else None
+        m = _SPILL_TAIL.search(say) if isinstance(say, str) else None
+        if m is None:
+            return body
+        path = m.group(1)
+        real = os.path.realpath(path)
+        if not _SPILL_FILE.fullmatch(os.path.basename(real)):
+            return body
+        if not any(real.startswith(r + os.sep) for r in _spill_roots()):
+            return body
+        full = _read_spill_file(real)
+        if full is None:
+            return body
+        if full.endswith("\n"):   # write_spill adds one final newline; take one off, not all
+            full = full[:-1]
+        read = obj.get("read")
+        if isinstance(read, list):
+            read = [p for p in read if p != path]
+        out = dict(obj, say=full)
+        if read:
+            out["read"] = read
+        else:
+            out.pop("read", None)
+        return json.dumps(out, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+    except Exception:
+        return body
+
+
 def spill_block(raw, root):
     """For a block whose say is over MAX_SAY_CHARS: write the full say to a file and
     return (new raw, file path). The new raw has the short say and the file under "read".

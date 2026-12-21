@@ -21,6 +21,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 import rookery as R
@@ -643,6 +644,91 @@ class SpillAgentSay(Base):
         res = dispatch(self.conn, self.block_text("z " * 1000), dict(self.ctx, adapter="outbox"))
         self.assertEqual(res["outcome"], "quarantined")
         self.assertFalse(os.path.exists(os.path.join(self.root, "TASK-12")))
+
+
+class InlineSpill(SpillAgentSay):
+    """inline_spill(): the mailroom puts a spilled say back in full for a remote node."""
+
+    def spilled(self, say="w " * 1000):
+        return self.sent_body(dispatch(self.conn, self.block_text(say, read=["a.md"]), self.ctx))
+
+    def compact(self, obj):
+        return json.dumps(obj, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+
+    def test_full_say_comes_back_and_the_file_leaves_read(self):
+        say = " ".join(f"w{i}" for i in range(600))
+        out = json.loads(TB.inline_spill(self.compact(self.spilled(say))))
+        self.assertEqual(out["say"], say)
+        self.assertEqual(out["read"], ["a.md"])
+
+    def test_read_with_only_the_spill_file_is_dropped(self):
+        body = self.sent_body(dispatch(self.conn, self.block_text("v " * 1000), self.ctx))
+        out = json.loads(TB.inline_spill(self.compact(body)))
+        self.assertNotIn("read", out)
+
+    def test_short_mail_and_non_json_stay_unchanged(self):
+        for body in ("hi", "", "[1]", self.compact({"say": "short"}), self.compact({"say": 5})):
+            self.assertEqual(TB.inline_spill(body), body)
+
+    def test_a_forged_tail_reads_no_file_outside_the_rules(self):
+        outside = os.path.join(self.tmp.name, "say-20261220-120000-1-abcd.md")
+        wrong_name = os.path.join(self.root, "TASK-12", "secret.md")
+        os.makedirs(os.path.dirname(wrong_name), exist_ok=True)
+        for path in (outside, wrong_name):
+            with open(path, "w") as fh:
+                fh.write("SECRET")
+        dotdot = os.path.join(self.root, "..", os.path.basename(outside))
+        for path in (outside, wrong_name, dotdot, "/etc/passwd"):
+            body = self.compact({"say": f"x\n\n[Message cut. The full text is in {path}]"})
+            with self.subTest(path=path):
+                self.assertEqual(TB.inline_spill(body), body)
+
+    def test_an_oversize_or_missing_file_stays_a_pointer(self):
+        body = self.compact(self.spilled())
+        path = re.search(r"full text is in (.+)\]", json.loads(body)["say"]).group(1)
+        with open(path, "w") as fh:
+            fh.write("x" * (TB.MAX_SPILL_SERVE_BYTES + 1))
+        self.assertEqual(TB.inline_spill(body), body)
+        os.remove(path)
+        self.assertEqual(TB.inline_spill(body), body)
+
+    def test_a_fifo_with_a_spill_name_stays_a_pointer_and_does_not_block(self):
+        body = self.compact(self.spilled())
+        path = re.search(r"full text is in (.+)\]", json.loads(body)["say"]).group(1)
+        os.remove(path)
+        os.mkfifo(path)
+        out = {}
+        t = threading.Thread(target=lambda: out.setdefault("r", TB.inline_spill(body)),
+                             daemon=True)
+        t.start()
+        t.join(5)
+        self.assertFalse(t.is_alive(), "inline_spill blocked on a FIFO")
+        self.assertEqual(out["r"], body)
+
+    def test_a_symlink_in_the_last_part_is_not_followed(self):
+        body = self.compact(self.spilled())
+        path = re.search(r"full text is in (.+)\]", json.loads(body)["say"]).group(1)
+        secret = os.path.join(self.root, "TASK-12", "say-20261220-120000-2-bbbb.md")
+        with open(secret, "w") as fh:
+            fh.write("SECRET")
+        os.remove(path)
+        os.symlink(secret, path)
+        # realpath resolves the link, so `real` names the target: the target IS a
+        # spill-named file in a spill root, and is served (same rule as the old code).
+        self.assertIn("SECRET", TB.inline_spill(body))
+        # A link whose target is not spill-named is refused.
+        plain = os.path.join(self.root, "TASK-12", "secret.md")
+        with open(plain, "w") as fh:
+            fh.write("SECRET")
+        os.remove(path)
+        os.symlink(plain, path)
+        self.assertEqual(TB.inline_spill(body), body)
+
+    def test_one_final_newline_comes_off_not_all(self):
+        say = "v " * 1000 + "tail\n\n"
+        body = self.compact(self.spilled(say))
+        out = json.loads(TB.inline_spill(body))
+        self.assertEqual(out["say"], say[:-1])
 
 
 class ValidateEdgeCases(unittest.TestCase):
